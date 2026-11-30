@@ -273,18 +273,25 @@ ara --base-url https://any-openai-compatible/v1 --model name
 
 ## Her logo in different terminals
 
-She asks the terminal itself what it can draw (one quick question, answered by every terminal, so it works over SSH
-too), and picks the best she can:
+She asks the terminal itself what it can do (one quick question, so it works over SSH too, where the terminal's own
+settings don't arrive), and shows her logo the best way it can:
 
 | Terminal | Logo |
 |---|---|
-| Windows Terminal 1.22 or newer, Termux, WezTerm, iTerm2, Kitty, Ghostty, foot, Konsole, mintty (Git Bash), xterm (sixel builds), VS Code with "Terminal › Integrated: Enable Images" on | Her real picture |
-| Inside tmux or screen | Her picture if tmux was built with sixel, coloured blocks otherwise |
-| Old Windows Terminal, Alacritty, Apple Terminal, VS Code without images, anything else with colour | Coloured block art of her |
-| Very narrow screens (under about 44 columns), or 16-colour terminals | Her name |
+| Kitty, Ghostty, WezTerm, iTerm2, Windows Terminal 1.22 or newer, foot, Konsole, mintty (Git Bash), xterm (sixel builds), VS Code with "Terminal › Integrated: Enable Images" on | Her real picture, also over SSH |
+| Everything else: Termux, Apple Terminal, Alacritty, older Windows Terminal, VS Code without images, mosh (Moshi, Blink and other phone apps), tmux | Her logo drawn in text: the same gold-to-blue frame, her real colours, and each character cell picks the block shape and two colours that look most like that part of the picture |
+| 16-colour terminals | Her name |
 
-The first time she draws a picture during setup, she asks whether you can see it. Say no and she uses the block art in
-that terminal from then on, so you never get an empty box.
+The text logo grows with your window (up to 32 columns wide when there's room) and uses the sharpest characters your
+terminal can draw: 2×3 "sextant" blocks in Kitty, Ghostty, foot and WezTerm, quadrants and eighths everywhere else,
+and only half blocks for old console fonts like Consolas. On a light background she sits on her dark tile, like the
+logo.
+
+If your terminal has 24-bit colour, she notices and uses it even over SSH; with only 256 colours she picks the closest
+ones by how they look. If her colours still look off, add `COLORTERM=truecolor` to `~/.aradhya/.env`.
+
+The first time she draws a picture during setup, she asks whether you can see it. Say no and she uses the text logo in
+that terminal from then on, so you never get an empty box. `ara doctor` shows which one she's using.
 
 ## Symbols and text
 
@@ -309,7 +316,8 @@ Setup saves her settings in `~/.aradhya/config.json` (brain, model, your name, h
 | `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `NOUS_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY`, `XAI_API_KEY`, `MISTRAL_API_KEY` | Keys, if you'd rather keep them in your environment |
 | `ARA_GOOGLE_CLIENT` | Path to a Google OAuth client file, instead of `ara login google --client` |
 | `ARA_NAME` | The name in the welcome message |
-| `ARA_LOGO` | Force the logo style: `sixel`, `kitty`, `iterm`, `blocks` or `off`; `auto` ignores what setup saved |
+| `ARA_LOGO` | Force the logo style: `sixel`, `kitty`, `iterm`, `blocks`, `sextants`, `halves` or `off`; `auto` ignores what setup saved |
+| `ARA_BACKGROUND` | `light` or `dark`, if she guesses your terminal's background wrong (light puts her on her dark tile) |
 | `ARA_ASCII` | `1` for plain symbols (for fonts without ✦ ⎿ ❯), `0` to always use the fancy ones |
 | `ARA_CELL_PX` | Your terminal's character size in pixels, e.g. `10x21`, if the logo picture comes out the wrong size |
 | `ARA_HOME` | Where sessions, settings and history are kept (default `~/.aradhya`) |

@@ -893,11 +893,16 @@ def doctor(ui):
              "Only needed for Google sign-in: ara login google --client client_secret.json")
     from . import logo_img, termcaps
     kind = logo_img.detect() if sys.stdout.isatty() else "not a terminal"
+    ui._more_colours()
     how = {"kitty": "picture (kitty)", "iterm": "picture (iTerm)", "sixel": "picture (sixel)",
-           "blocks": "coloured blocks", "off": "off"}.get(kind, kind)
+           "blocks": f"text ({logo_img.text_kind()})", "off": "off"}.get(kind, kind)
     cell = logo_img.cell_pixels() if kind == "sixel" else None
+    name = termcaps.probe().get("name") if sys.stdout.isatty() else ""
     line(True, "Terminal", f"{c.width} columns · {c.color_system or 'no'} colour · logo: {how}"
-         + (f" · cell {cell[0]}x{cell[1]}px" if cell else ""))
+         + (f" · cell {cell[0]}x{cell[1]}px" if cell else "") + (f" · {name}" if name else ""))
+    if c.color_system == "256" and kind == "blocks":
+        line(None, "Colour", "256 colours, so her logo is a little off",
+             "If your terminal has 24-bit colour (most do), add COLORTERM=truecolor to ~/.aradhya/.env")
     enc = (getattr(sys.stdout, "encoding", "") or "?").lower()
     line(True if "utf" in enc else None, "Text", f"{enc}" + (" · plain symbols (this console's font can't draw "
                                                              "✦ ✓ ❯, so she uses ones it can)" if termcaps.plain_symbols() else ""),
