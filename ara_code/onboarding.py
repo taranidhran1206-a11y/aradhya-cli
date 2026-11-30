@@ -789,6 +789,86 @@ def do_logout(ui, engine_id=None):
     return 0
 
 
+def backup_cmd(ui, arg="", current=None):
+    """`ara backup` and /backup: the brains she falls back to when hers can't answer."""
+    c = ui.console
+    if current is None:
+        try:
+            e, m, _ = engines.resolve()
+            current = (e.id, m) if e else (None, None)
+        except ValueError:
+            current = (None, None)
+    parts = (arg or "").split()
+    sub = parts[0].lower() if parts else ""
+    setting = engines.backup_setting()
+    if sub == "auto":
+        engines.save_config(backups="auto")
+    elif sub in ("off", "none", "clear"):
+        engines.save_config(backups=[])
+    elif sub == "add" and len(parts) >= 2:
+        e = engines.get(parts[1])
+        if not e:
+            ui.error(f"Unknown brain '{parts[1]}'. Try: " + ", ".join(x.id for x in engines.ENGINES))
+            return 1
+        cur = [] if setting == "auto" else list(setting)
+        cur.append({"engine": e.id, "model": " ".join(parts[2:]) or e.default_model})
+        engines.save_config(backups=cur)
+        if not engines.credential(e):
+            c.print(Text(f"  {e.name} isn't connected yet, so she'll skip it until you run: ara login {e.id}",
+                         style=MUTED))
+    elif sub in ("remove", "rm", "del") and len(parts) >= 2 and parts[1].isdigit():
+        cur = [{"engine": e.id, "model": m} for e, m in engines.backup_chain(*current)]
+        i = int(parts[1]) - 1
+        if not 0 <= i < len(cur):
+            ui.error(f"Pick a number from 1 to {len(cur)}.")
+            return 1
+        cur.pop(i)
+        engines.save_config(backups=cur)
+    elif sub:
+        ui.error("Try: /backup · /backup add openrouter [model] · /backup remove 1 · /backup auto · /backup off")
+        return 1
+    chain = engines.backup_chain(*current)
+    auto = engines.backup_setting() == "auto"
+    head = "Backups (automatic: every brain you've connected)" if auto else "Backups"
+    c.print(Text.assemble(("  ✦ ", GOLD), (head, f"bold {GOLD}")))
+    if chain:
+        for i, (e, m) in enumerate(chain, 1):
+            c.print(Text.assemble((f"  {i}. ", MUTED), (e.name, "bold"), (f" · {m}", MUTED)))
+    else:
+        c.print(Text("  none" + ("" if auto else " (off)") + ". If her brain can't answer, she stops and tells you.",
+                     style=MUTED))
+    c.print(Text("  /backup add <brain> [model] · /backup remove <n> · /backup auto · /backup off", style=FAINT))
+    c.print()
+    return 0
+
+
+def key_cmd(ui, engine_id=None, key=None):
+    """/key <brain> <key>: check a key works, then save it (shared with Aradhya on Telegram and the rest)."""
+    c = ui.console
+    e = engines.get(engine_id) if engine_id else None
+    if not e or not key:
+        ui.error("Send it like this: /key openai sk-…  (brains: " +
+                 ", ".join(x.id for x in engines.ENGINES if x.env and not x.local) + ")")
+        return 1
+    if e.login == "google":
+        ui.error("Google signs in instead: /login google")
+        return 1
+    key = key.strip().strip("`'\"")
+    try:
+        with Spinner(c, f"Checking your {e.name} key"):
+            engines.list_models(e, cred={"key": key})
+    except Exception as ex:  # noqa: BLE001
+        if _is_auth_error(ex):
+            ui.error(f"{e.name} didn't accept that key. Nothing saved.")
+            return 1
+        c.print(Text(f"  Couldn't check it right now ({engines.friendly_error(ex)}), saving it anyway.", style=MUTED))
+    engines.save_auth(e.id, {"type": "key", "key": key})
+    c.print(Text(f"  ✓ {e.name} key saved ({engines.mask(key)}). It backs her up automatically; switch with /model.",
+                 style=GREEN))
+    c.print()
+    return 0
+
+
 def auth_status(ui):
     """`ara auth`: what she's connected to."""
     c = ui.console

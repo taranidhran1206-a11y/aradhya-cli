@@ -165,6 +165,8 @@ class Agent:
                     elif kind == "usage":
                         self.tokens_in += val[0]
                         self.tokens_out += val[1]
+                    elif kind == "notice":
+                        getattr(self.ui, "notice", self.ui.error)(val)
             except KeyboardInterrupt:
                 self.ui.assistant_end(text)
                 self.history.append({"role": "assistant", "text": (text + "\n[interrupted by user]").strip(),

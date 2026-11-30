@@ -21,7 +21,7 @@ from pathlib import Path
 
 from . import __version__, engines, skills, soul, termcaps
 from .agent import Agent
-from .providers import ProviderError, make_provider
+from .providers import ProviderError, make_provider, provider_for, with_backups
 from .tools import ToolBox
 from .ui import TerminalUI, GOLD, MUTED, RED, FAINT
 
@@ -36,6 +36,9 @@ HELP = """[bold]Commands[/bold]
   /init              write an ARADHYA.md describing this project (her project memory)
   /mode [name]       default (asks first) · accept-edits · yolo (never asks)
   /model [name]      switch the model, or pick another brain
+  /backup            brains she switches to when hers is out of quota or down
+  /login [brain]     sign in on the website (openrouter, google) or add a brain
+  /key <brain> <key> paste a key (checked before saving)
   /skills            her skills (playbooks); /<skill-name> runs one
   /learn [what]      save how she did something as a skill
   /memory            what she remembers about you and your setup
@@ -111,6 +114,7 @@ COMMANDS = [
     ("/help", "Show commands and keys"), ("/clear", "Start a fresh conversation"),
     ("/compact", "Summarize the chat to free up context"), ("/init", "Write ARADHYA.md for this project"),
     ("/mode", "default · accept-edits · yolo"), ("/model", "Show or switch the model"),
+    ("/backup", "Backup brains if hers fails"), ("/login", "Sign in on the website"), ("/key", "Paste a key"),
     ("/skills", "Her skills; /<name> runs one"), ("/learn", "Save what she just did as a skill"),
     ("/memory", "What she remembers"), ("/soul", "Her personality (SOUL.md)"),
     ("/resume", "Pick up an earlier session here"), ("/todos", "Show her task list"),
@@ -302,7 +306,7 @@ def setup_console():
 
 LEARN_HEAD = skills.LEARN_PROMPT[:30]
 
-SUBCOMMANDS = ("setup", "model", "login", "logout", "auth", "doctor")
+SUBCOMMANDS = ("setup", "model", "login", "logout", "auth", "doctor", "backup")
 
 
 def run_subcommand(argv):
@@ -329,6 +333,8 @@ def run_subcommand(argv):
         return onboarding.auth_status(ui)
     if cmd == "doctor":
         return onboarding.doctor(ui)
+    if cmd == "backup":
+        return onboarding.backup_cmd(ui, " ".join(rest))
     return 1
 
 
@@ -342,7 +348,7 @@ def main(argv=None):
         except KeyboardInterrupt:
             return 130
     ap = argparse.ArgumentParser(prog="ara", description="Aradhya Code: Aradhya as a coding agent in your terminal.",
-                                 epilog="More: ara setup · ara model · ara login · ara logout · ara auth · ara doctor")
+                                 epilog="More: ara setup · ara model · ara backup · ara login · ara logout · ara auth · ara doctor")
     ap.add_argument("prompt", nargs="*", help="what you want done")
     ap.add_argument("-p", "--print", action="store_true", help="answer once, print, exit")
     ap.add_argument("-c", "--continue", dest="cont", action="store_true", help="continue the last session here")
@@ -545,11 +551,22 @@ def slash(text, ui, agent, toolbox, cwd):
         else:
             new_engine, model, url = res[1]
             try:
-                from .providers import provider_for
-                agent.provider = provider_for(new_engine, model, url)
+                agent.provider = with_backups(provider_for(new_engine, model, url))
                 c.print(f"[{MUTED}]  Now thinking with [/][bold]{new_engine.name} · {model}[/]\n")
             except ProviderError as e:
                 ui.error(str(e))
+    elif cmd in ("backup", "backups"):
+        from . import onboarding
+        onboarding.backup_cmd(ui, arg, current=(agent.provider.name, agent.provider.model))
+    elif cmd in ("login", "key"):
+        from . import onboarding
+        parts = arg.split()
+        before = {k: engines.load_config().get(k) for k in ("engine", "model", "base_url")}
+        if cmd == "login":
+            onboarding.do_login(ui, parts[0] if parts else None)
+        else:
+            onboarding.key_cmd(ui, *(parts + [None, None])[:2])
+        refresh_brain(ui, agent, before)
     elif cmd in ("leo", "aradhya"):
         agent.persona = ui.persona = cmd
         c.print(f"[{RED}]  🔴 Leo online.[/]\n" if cmd == "leo" else f"[{GOLD}]  💫 Hey kanna, I'm back ✨[/]\n")
@@ -597,6 +614,27 @@ def slash(text, ui, agent, toolbox, cwd):
             return ("run", skills.use_prompt(sk.name, arg))
         c.print(f"[{RED}]  Unknown command /{cmd}. Try /help or /skills.[/]\n")
     return None
+
+
+def refresh_brain(ui, agent, before):
+    """After a sign-in or a new key: switch if you chose a new brain just now, otherwise rebuild the one she's
+    using so a fresh key or sign-in takes effect."""
+    cfg = engines.load_config()
+    chosen = {k: cfg.get(k) for k in ("engine", "model", "base_url")} != before and engines.get(cfg.get("engine"))
+    if chosen:
+        engine, model, url = chosen, cfg.get("model") or chosen.default_model, cfg.get("base_url") or chosen.base
+    else:
+        engine = engines.get(agent.provider.name)
+        if engine is None:
+            return
+        model, url = agent.provider.model, getattr(agent.provider, "base", None) or engine.base
+    same = engine.id == agent.provider.name and model == agent.provider.model
+    try:
+        agent.provider = with_backups(provider_for(engine, model, url))
+    except ProviderError:
+        return
+    if not same:
+        ui.console.print(f"[{MUTED}]  Now thinking with [/][bold]{engine.name} · {model}[/]\n")
 
 
 def show_skills(ui, cwd):

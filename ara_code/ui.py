@@ -412,6 +412,10 @@ class TerminalUI:
     def info(self, msg, style=MUTED):
         self.console.print(Text(msg, style=style))
 
+    def notice(self, msg):
+        """One line that doesn't stop her (e.g. a backup brain took over)."""
+        self.console.print(Text("  ↪ ", style=GOLD) + Text(msg, style=MUTED))
+
     def error(self, msg):
         self._stop_live()
         lines = msg.splitlines() or [""]
