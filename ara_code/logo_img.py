@@ -1,8 +1,12 @@
-"""Draw the real logo image in terminals that can show pictures; everything else uses the block art.
+"""Draw the real logo image in terminals that can show pictures; everything else gets her logo as text (logo.py).
 
-Protocols:  kitty (Kitty, Ghostty) · iterm (iTerm2, WezTerm) · sixel (any terminal that says it supports it:
-Windows Terminal 1.22+, Termux, VS Code with images on, foot, mlterm, xterm -ti vt340, Konsole, mintty…).
-Override with ARA_LOGO=kitty|iterm|sixel|blocks|off; setup also asks once whether the picture showed up.
+Protocols:  kitty (Kitty, Ghostty, and any terminal that answers kitty's picture question) · iterm (iTerm2, WezTerm,
+found by name even over SSH) · sixel (any terminal that says it supports it: Windows Terminal 1.22+, VS Code with
+images on, foot, mlterm, xterm -ti vt340, Konsole, mintty…).
+Text: "sextants" in terminals known to draw 🬀…🬻 (kitty, Ghostty, foot, WezTerm), "halves" for old console fonts,
+"blocks" everywhere else.
+Override with ARA_LOGO=kitty|iterm|sixel|blocks|sextants|halves|off; setup also asks once whether the picture showed up.
+On a light background she sits on her dark tile, like the logo (ARA_BACKGROUND=light|dark overrides).
 """
 import base64
 import io
@@ -11,6 +15,9 @@ import sys
 from pathlib import Path
 
 LOGO_PNG = Path(__file__).parent / "assets" / "logo.png"
+TILE_PNG = Path(__file__).parent / "assets" / "logo_tile.png"
+TEXT_KINDS = ("blocks", "sextants", "halves")
+SEXTANT_TERMS = ("kitty", "ghostty", "foot", "wezterm")
 
 
 def preference():
@@ -31,8 +38,8 @@ def detect():
     Terminal, Termux, VS Code, foot, mlterm, xterm, Konsole…"""
     from . import termcaps
     pref = preference()
-    if pref in ("kitty", "iterm", "sixel", "blocks", "off", "probe"):
-        return pref
+    if pref in ("kitty", "iterm", "sixel", "blocks", "off", "probe") or pref in TEXT_KINDS:
+        return "blocks" if pref in TEXT_KINDS else pref
     if pref == "text":
         return "blocks"
     if not (sys.stdout.isatty() and sys.stdin.isatty()) or termcaps.plain_symbols():
@@ -45,9 +52,43 @@ def detect():
         if prog in ("iTerm.app", "WezTerm") or env.get("LC_TERMINAL") == "iTerm2":
             return "iterm"
     caps = termcaps.probe()
+    if caps.get("kitty"):  # it answered kitty's picture question (works over SSH, where env vars don't arrive)
+        return "kitty"
+    name = caps.get("name", "").lower()
+    if name.startswith(("iterm2", "wezterm")):
+        return "iterm"
     if caps["sixel"] and cell_pixels():
         return "sixel"
     return "blocks"
+
+
+def text_kind():
+    """Which characters to draw her with when there's no picture: sextants, blocks or halves."""
+    from . import termcaps
+    pref = os.environ.get("ARA_LOGO", "").strip().lower()  # setup's saved "blocks" only means "no picture"
+    if pref in TEXT_KINDS:
+        return pref
+    if termcaps.plain_symbols():
+        return "halves"  # old console fonts only have ▀ ▄ █
+    env = os.environ
+    term = (env.get("TERM", "") + " " + env.get("TERM_PROGRAM", "")).lower()
+    if env.get("KITTY_WINDOW_ID") or any(t in term for t in SEXTANT_TERMS):
+        return "sextants"
+    if sys.stdout.isatty() and sys.stdin.isatty():
+        name = termcaps.probe().get("name", "").lower()
+        if any(name.startswith(t) for t in SEXTANT_TERMS):
+            return "sextants"
+    return "blocks"
+
+
+def logo_file():
+    """Her picture; on a light background, the one with her dark tile behind her."""
+    from . import termcaps
+    try:
+        light = termcaps.light_background()
+    except Exception:
+        light = False
+    return TILE_PNG if light and TILE_PNG.exists() else LOGO_PNG
 
 
 def cell_pixels():
@@ -68,7 +109,7 @@ def cell_pixels():
 
 
 def _png_bytes():
-    return LOGO_PNG.read_bytes()
+    return logo_file().read_bytes()
 
 
 def kitty(cols, rows):
@@ -91,7 +132,7 @@ def iterm(cols, rows):
 def sixel(cols, rows):
     from PIL import Image
     cw, ch = cell_pixels() or (10, 21)
-    im = Image.open(LOGO_PNG).convert("RGBA")
+    im = Image.open(logo_file()).convert("RGBA")
     side = int(min(cols * cw, rows * ch) * 0.94)  # a little slack if the cell-size guess is off
     side -= side % 6
     im = im.resize((side, side), Image.LANCZOS)

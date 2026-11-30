@@ -72,25 +72,37 @@ def md(text):
 
 
 def logo_size(size):
-    """The biggest block-art logo that fits in `size` columns (0 if even the smallest doesn't)."""
-    fits = [k for k in LOGO if k <= size]
+    """The biggest text logo that fits in `size` columns (0 if even the smallest doesn't)."""
+    fits = [k for k in LOGO["blocks"] if k <= size]
     return max(fits) if fits else 0
 
 
-def logo_text(size):
+TILE_RGB, TILE_256 = "#18181b", "color(234)"
+
+
+def logo_text(size, kind="blocks", colors="truecolor", tile=False):
+    """Her logo as rows of Text. kind: blocks · sextants · halves (see logo.py); colors: truecolor or 256;
+    tile: fill the inside of the frame with her dark tile (for light backgrounds)."""
+    rows = LOGO.get(kind, LOGO["blocks"])[logo_size(size)]
     out = []
-    for row in LOGO[logo_size(size)]:
+    for r, row in enumerate(rows):
         t = Text()
-        for i in range(0, len(row), 12):
-            top, bot = row[i:i + 6], row[i + 6:i + 12]
-            if top == "------" and bot == "------":
-                t.append(" ")
-            elif top != "------" and bot != "------":
-                t.append("▀", style=Style(color="#" + top, bgcolor="#" + bot))
-            elif top != "------":
-                t.append("▀", style="#" + top)
+        n = len(row) // 17
+        for i in range(n):
+            cell = row[i * 17:(i + 1) * 17]
+            g = cell[0]
+            if colors == "256":
+                fg = None if cell[13:15] == "--" else f"color({int(cell[13:15], 16)})"
+                bg = None if cell[15:17] == "--" else f"color({int(cell[15:17], 16)})"
             else:
-                t.append("▄", style="#" + bot)
+                fg = None if cell[1:7] == "------" else "#" + cell[1:7]
+                bg = None if cell[7:13] == "------" else "#" + cell[7:13]
+            if tile and bg is None and 0 < r < len(rows) - 1 and 0 < i < n - 1:
+                bg = TILE_256 if colors == "256" else TILE_RGB
+            if g == " ":
+                t.append(" ", style=Style(bgcolor=bg) if bg else "")
+            else:
+                t.append(g, style=Style(color=fg, bgcolor=bg))
         out.append(t)
     return out
 
@@ -252,12 +264,18 @@ class TerminalUI:
         greet = (Text("Leo online. Orders?", style=f"bold {RED}") if self.persona == "leo"
                  else Text(f"Welcome back, {self.name}!", style="bold"))
         info = Text(f"{model} · {who}\n{short_path(cwd)}", style=MUTED, justify="center")
-        if w >= 104:
+        tall = self._rows()
+        if w >= 120 and tall >= 34:
+            size, two = 32, True
+        elif w >= 108 and tall >= 30:
+            size, two = 28, True
+        elif w >= 96:
             size, two = 24, True
         elif w >= 84:
             size, two = 20, True
-        else:
-            size, two = (16 if w >= 30 else 0), False
+        else:  # one column (phones): as big as fits
+            size = 24 if w >= 34 and tall >= 30 else 20 if w >= 28 and tall >= 24 else 16 if w >= 22 else 0
+            two = False
         art, image = self._logo(size)
         if two:
             lw = max(size + 8, 32)
@@ -291,8 +309,39 @@ class TerminalUI:
             self.console.print(Text(f"  ▸▸ {mode_label(mode)}", style=mode_color(mode)))
         self.console.print()
 
+    @staticmethod
+    def _rows():
+        try:
+            return os.get_terminal_size().lines
+        except (OSError, ValueError):
+            return 40
+
+    def _more_colours(self):
+        """Over SSH the terminal's COLORTERM rarely arrives, so rich assumes 256 colours. If the terminal showed it
+        keeps a 24-bit colour, use 24-bit colour (her logo, and everything else, looks right)."""
+        if self.console.color_system != "256":
+            return
+        from . import termcaps
+        try:
+            if termcaps.probe().get("truecolor"):
+                from rich.color import ColorSystem
+                self.console._color_system = ColorSystem.TRUECOLOR
+                os.environ.setdefault("COLORTERM", "truecolor")
+        except Exception:
+            pass
+
+    def _logo_text(self, size):
+        from . import logo_img, termcaps
+        try:
+            tile = termcaps.light_background()  # asks the terminal only when it is one
+        except Exception:
+            tile = False
+        colors = "256" if self.console.color_system == "256" else "truecolor"
+        return logo_text(size, logo_img.text_kind(), colors, tile)
+
     def _logo(self, size):
         """Her logo as rows of text, plus the picture escape code to draw over them (or "")."""
+        self._more_colours()
         rich_color = self.console.color_system in ("truecolor", "256")
         if not rich_color:  # 16-colour or no-colour terminal: the picture would be mush, use a wordmark
             size = 0
@@ -304,7 +353,7 @@ class TerminalUI:
             return [Text(HOLD * size) for _ in range(size // 2)], image
         if kind == "off":
             return [], ""
-        return (logo_text(size) if size else [Text("✦  A R A D H Y A  ✦", style=f"bold {self.accent}")]), ""
+        return (self._logo_text(size) if size else [Text("✦  A R A D H Y A  ✦", style=f"bold {self.accent}")]), ""
 
     def _print_with_logo(self, panel, art, image):
         if image:
@@ -314,7 +363,7 @@ class TerminalUI:
             except (OSError, ValueError):
                 rows, height = 0, 0
             if not rows or height >= rows - 1:  # it would scroll off the top before she's drawn: use block art
-                for t, row in zip(art, logo_text(len(art) * 2)):
+                for t, row in zip(art, self._logo_text(len(art) * 2)):
                     t.plain = ""
                     t.append_text(row)
                 image = ""
@@ -322,7 +371,7 @@ class TerminalUI:
         if image:
             spot = self._find_spot(panel)
             if not spot:  # couldn't find where she goes: block art rather than a blank gap
-                for t, row in zip(art, logo_text(len(art) * 2)):
+                for t, row in zip(art, self._logo_text(len(art) * 2)):
                     t.plain = ""
                     t.append_text(row)
                 self.console.print(panel)

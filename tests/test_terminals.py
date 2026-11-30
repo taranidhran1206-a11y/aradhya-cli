@@ -117,6 +117,7 @@ class ProbeTests(unittest.TestCase):
         self.t._state["probe"] = None
 
     def run_probe(self, reply):
+        self.t._state["probe"] = None  # ask afresh
         with mock.patch.object(self.t, "_ask", lambda q, r, timeout: reply), \
                 mock.patch.object(sys.stdin, "isatty", lambda: True), mock.patch.object(sys.stdout, "isatty", lambda: True), \
                 mock.patch.object(self.t.os, "get_terminal_size", lambda *a: os.terminal_size((100, 30))):
@@ -124,7 +125,18 @@ class ProbeTests(unittest.TestCase):
 
     def test_sixel_and_cell_size_in_one_answer(self):
         res = self.run_probe("\x1b[6;21;10t\x1b[4;630;1000t\x1b[?62;4;22c")
-        self.assertEqual(res, {"sixel": True, "cell": (10, 21), "answered": True})
+        self.assertEqual({k: res[k] for k in ("sixel", "cell", "answered", "kitty", "truecolor")},
+                         {"sixel": True, "cell": (10, 21), "answered": True, "kitty": False, "truecolor": False})
+
+    def test_one_answer_tells_everything(self):
+        res = self.run_probe("\x1b_Gi=31;OK\x1b\\\x1bP>|WezTerm 20240203-110809\x1b\\\x1bP1$r0;48:2::1:2:3m\x1b\\"
+                             "\x1b]11;rgb:ffff/fefe/f0f0\x1b\\\x1b[6;20;10t\x1b[?62;22c")
+        self.assertTrue(res["kitty"])
+        self.assertEqual(res["name"], "WezTerm 20240203-110809")
+        self.assertTrue(res["truecolor"])
+        self.assertEqual(res["background"], (255, 254, 240))
+        self.assertFalse(self.run_probe("\x1bP1$r0m\x1b\\\x1b[?62c")["truecolor"])  # the colour didn't stick
+        self.assertEqual(self.run_probe("\x1b]11;rgb:1c/1c/1f\x07\x1b[?62c")["background"], (28, 28, 31))
 
     def test_window_size_when_cell_size_isnt_answered(self):
         res = self.run_probe("\x1b[4;600;1200t\x1b[?62;4c")
@@ -192,7 +204,7 @@ class LogoTests(unittest.TestCase):
 
     def test_logo_sizes(self):
         from ara_code.ui import logo_size, logo_text
-        self.assertEqual([logo_size(n) for n in (30, 20, 13, 12, 11)], [24, 20, 12, 12, 0])
+        self.assertEqual([logo_size(n) for n in (40, 30, 20, 13, 12, 11)], [32, 28, 20, 12, 12, 0])
         self.assertEqual(len(logo_text(12)), 6)
 
     def test_too_tall_for_the_screen_falls_back_to_blocks(self):
@@ -206,13 +218,123 @@ class LogoTests(unittest.TestCase):
             ui.setup_card("Hi", ["a", "b"])
         out = ui.console.file.getvalue()
         self.assertNotIn("\x1bP", out)        # no picture
-        self.assertIn("▀", out)               # block art instead of a blank gap
+        self.assertIn("╭", out)               # her logo as text instead of a blank gap
         with mock.patch.object(self.li, "detect", lambda: "sixel"), \
                 mock.patch.object(self.li, "render", lambda k, c, r: "\x1bPq#0;2;0;0;0#0~\x1b\\"), \
                 mock.patch("os.get_terminal_size", lambda *a: os.terminal_size((100, 50))):
             ui.console.file = io.StringIO()
             ui.setup_card("Hi", ["a", "b"])
         self.assertIn("\x1bP", ui.console.file.getvalue())  # room for it: the real picture
+
+
+class TextLogoTests(unittest.TestCase):
+    """Her logo as text: the right characters for the terminal, both colour depths, and her tile on light backgrounds."""
+
+    def setUp(self):
+        self.tmp = TemporaryDirectory()
+        os.environ["ARA_HOME"] = self.tmp.name
+        import ara_code.engines, ara_code.logo_img, ara_code.termcaps
+        importlib.reload(ara_code.engines)
+        self.li = importlib.reload(ara_code.logo_img)
+        self.t = ara_code.termcaps
+        self.t._state.update(plain=False, probe={"sixel": False, "kitty": False, "cell": None, "answered": True,
+                                                  "name": "", "truecolor": False, "background": None})
+        self.env = mock.patch.dict(os.environ, {"TERM": "xterm-256color"})
+        self.env.start()
+        for k in ("ARA_LOGO", "KITTY_WINDOW_ID", "TERM_PROGRAM", "TMUX", "LC_TERMINAL", "WT_SESSION", "ARA_BACKGROUND"):
+            os.environ.pop(k, None)
+
+    def tearDown(self):
+        self.env.stop()
+        self.t._state.update(plain=None, probe=None)
+        os.environ.pop("ARA_HOME", None)
+        self.tmp.cleanup()
+
+    def tty(self):
+        return mock.patch.object(sys.stdin, "isatty", lambda: True), mock.patch.object(sys.stdout, "isatty", lambda: True)
+
+    def test_the_data_is_whole(self):
+        from rich.cells import cell_len
+        from ara_code.logo import LOGO
+        allowed = {"blocks": set(" ─│╭╮╰╯▀▄█▌▐▖▗▘▝▚▞▙▛▜▟▁▂▃▅▆▇▏▎▍▋▊▉▔▕"), "halves": set(" ─│╭╮╰╯▀▄█")}
+        for kind, sizes in LOGO.items():
+            for size, rows in sizes.items():
+                self.assertEqual(len(rows), size // 2)
+                for row in rows:
+                    self.assertEqual(len(row), size * 17)
+                    chars = {row[i] for i in range(0, len(row), 17)}
+                    self.assertTrue(all(cell_len(c) == 1 for c in chars))
+                    if kind in allowed:
+                        self.assertLessEqual(chars, allowed[kind], kind)
+
+    def test_every_row_is_as_wide_as_the_logo(self):
+        from ara_code.ui import logo_text
+        for kind in ("blocks", "sextants", "halves"):
+            for size in (12, 16, 20, 24, 28, 32):
+                rows = logo_text(size, kind)
+                self.assertEqual({r.cell_len for r in rows}, {size})
+                self.assertEqual(rows[0].plain[0] + rows[-1].plain[-1], "╭╯")  # her frame
+
+    def test_256_colours_use_the_closest_xterm_colours(self):
+        from ara_code.ui import logo_text
+        styles = [str(s.style) for r in logo_text(24, colors="256") for s in r.spans]
+        self.assertTrue(styles and all("#" not in st for st in styles))
+        self.assertTrue(any("color(" in st for st in styles))
+
+    def test_dark_tile_on_light_backgrounds(self):
+        from ara_code.ui import logo_text
+        bare = logo_text(24)
+        tiled = logo_text(24, tile=True)
+        inside = lambda rows: sum(1 for s in rows[5].spans if s.style.bgcolor and s.style.bgcolor.name == "#18181b")
+        self.assertEqual(inside(bare), 0)
+        self.assertGreater(inside(tiled), 10)
+        self.assertFalse(any(s.style.bgcolor for s in tiled[0].spans))  # the frame stays a thin line
+        self.t._state["probe"]["background"] = (250, 250, 248)
+        self.assertTrue(self.t.light_background())
+        self.assertEqual(self.li.logo_file().name, "logo_tile.png")
+        os.environ["ARA_BACKGROUND"] = "dark"
+        self.assertFalse(self.t.light_background())
+        self.assertEqual(self.li.logo_file().name, "logo.png")
+
+    def test_which_characters(self):
+        a, b = self.tty()
+        with a, b:
+            self.assertEqual(self.li.text_kind(), "blocks")
+            os.environ["TERM"] = "xterm-kitty"
+            self.assertEqual(self.li.text_kind(), "sextants")
+            os.environ["TERM"] = "xterm-256color"
+            self.t._state["probe"]["name"] = "foot(1.20.2)"  # over SSH: the terminal says its name
+            self.assertEqual(self.li.text_kind(), "sextants")
+            os.environ["ARA_LOGO"] = "blocks"
+            self.assertEqual(self.li.text_kind(), "blocks")
+            self.assertEqual(self.li.detect(), "blocks")
+            os.environ.pop("ARA_LOGO")
+            self.t._state["plain"] = True
+            self.assertEqual(self.li.text_kind(), "halves")  # old console fonts
+
+    def test_pictures_found_over_ssh(self):
+        a, b = self.tty()
+        with a, b:
+            self.t._state["probe"]["kitty"] = True   # answered kitty's picture question
+            self.assertEqual(self.li.detect(), "kitty")
+            self.t._state["probe"].update(kitty=False, name="iTerm2 3.5.10")
+            self.assertEqual(self.li.detect(), "iterm")
+            self.t._state["probe"]["name"] = ""
+            self.assertEqual(self.li.detect(), "blocks")
+
+    def test_24_bit_colour_when_the_terminal_keeps_it(self):
+        from rich.console import Console
+        from ara_code.ui import TerminalUI
+        ui = TerminalUI(interactive=False)
+        ui.console = Console(file=io.StringIO(), width=100, color_system="256", force_terminal=True)
+        with mock.patch.dict(os.environ, {}):
+            os.environ.pop("COLORTERM", None)
+            ui._more_colours()
+            self.assertEqual(ui.console.color_system, "256")
+            self.t._state["probe"]["truecolor"] = True
+            ui._more_colours()
+            self.assertEqual(ui.console.color_system, "truecolor")
+            self.assertEqual(os.environ.get("COLORTERM"), "truecolor")
 
 
 if __name__ == "__main__":

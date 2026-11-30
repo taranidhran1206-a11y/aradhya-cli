@@ -5,8 +5,10 @@
 - Plain-symbol mode for consoles whose font lacks symbols like ✦ ⎿ ❯ ✓ (the classic Windows console with Consolas
   or Lucida Console, the Linux text console). Every symbol is swapped for one the font has, at the same width, so
   boxes and columns still line up. ARA_ASCII=1 forces it, ARA_ASCII=0 turns it off.
-- One round trip to ask the terminal about pictures (sixel) and its character size in pixels. The question ends with
-  a "device attributes" query every terminal answers, so a slow SSH link can't leave stray replies in the input box.
+- One round trip to ask the terminal what it can do: pictures (kitty, sixel), its name (so iTerm2 and WezTerm are
+  found over SSH too, where their environment variables don't arrive), 24-bit colour, whether its background is light,
+  and its character size in pixels. The question ends with a "device attributes" query every terminal answers, so a
+  slow SSH link can't leave stray replies in the input box. Terminals ignore the parts they don't understand.
 """
 import atexit
 import os
@@ -182,17 +184,25 @@ def setup_console():
 # ─────────────────────────── asking the terminal ───────────────────────────
 
 DA1 = re.compile(r"\x1b\[\?([\d;]*)c")
+QUERY = ("\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\"   # kitty pictures? (answers ESC _G i=31;OK)
+         "\x1b[>0q"                                       # XTVERSION: the terminal's name and version
+         "\x1b[48;2;1;2;3m\x1bP$qm\x1b\\\x1b[m"            # DECRQSS: did that 24-bit colour stick?
+         "\x1b]11;?\x1b\\"                                 # background colour
+         "\x1b[16t\x1b[14t"                               # cell / window size in pixels
+         "\x1b[c")                                        # DA1, answered last by every terminal
 
 
 def probe():
-    """Ask once: can it draw sixel pictures, and how big is a character cell in pixels?
-    Returns {"sixel": bool, "cell": (w, h) or None, "answered": bool}."""
+    """Ask once what the terminal can do. Returns {"sixel", "kitty": bool, "cell": (w, h) or None, "answered": bool,
+    "name": XTVERSION text or "", "truecolor": bool, "background": (r, g, b) or None}."""
     if _state["probe"] is not None:
         return _state["probe"]
-    res = {"sixel": False, "cell": None, "answered": False}
+    res = {"sixel": False, "kitty": False, "cell": None, "answered": False, "name": "", "truecolor": False,
+           "background": None}
     if sys.stdin.isatty() and sys.stdout.isatty():
         slow = bool(os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY"))
-        reply = _ask("\x1b[16t\x1b[14t\x1b[c", DA1, timeout=2.0 if slow else 0.6)
+        reply = _ask(QUERY, DA1, timeout=2.0 if slow else 0.6)
+        res.update(parse_reply(reply))
         m = DA1.search(reply)
         if m:
             res["answered"] = True
@@ -212,6 +222,29 @@ def probe():
                     pass
     _state["probe"] = res
     return res
+
+
+def parse_reply(reply):
+    """The answers to QUERY that aren't about sizes."""
+    out = {}
+    out["kitty"] = bool(re.search(r"\x1b_Gi=31;OK", reply))
+    name = re.search(r"\x1bP>\|([^\x1b]*)\x1b\\", reply)
+    out["name"] = name.group(1).strip() if name else ""
+    rq = re.search(r"\x1bP1\$r([^\x1b]*)\x1b\\", reply)
+    out["truecolor"] = bool(rq and re.search(r"48[:;]2[:;]+1[:;]2[:;]3", rq.group(1)))
+    bg = re.search(r"\x1b\]11;rgba?:([0-9a-fA-F]+)/([0-9a-fA-F]+)/([0-9a-fA-F]+)", reply)
+    if bg:
+        out["background"] = tuple(int(v, 16) * 255 // (16 ** len(v) - 1) for v in bg.groups())
+    return out
+
+
+def light_background():
+    """True when the terminal says its background is light (then her logo gets its dark tile)."""
+    forced = os.environ.get("ARA_BACKGROUND", "").strip().lower()
+    if forced in ("light", "dark"):
+        return forced == "light"
+    bg = probe().get("background")
+    return bool(bg) and (0.2126 * bg[0] + 0.7152 * bg[1] + 0.0722 * bg[2]) > 140
 
 
 def _ask(query, done_re, timeout):
