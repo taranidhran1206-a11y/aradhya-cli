@@ -1,6 +1,7 @@
 """Terminal UI for Aradhya Code, styled after Claude Code."""
 import os
 import random
+import re
 import signal
 import sys
 import threading
@@ -225,19 +226,31 @@ class EscWatcher:
 
 # ─────────────────────────── main UI ───────────────────────────
 
+# Account names that aren't a person's name: Android's per-app users (Termux runs as u0_a465 and the like) and
+# the usual system and cloud accounts. She asks instead of calling you one of these.
+NOT_A_NAME = {"root", "user", "admin", "administrator", "ubuntu", "debian", "pi", "runner", "codespace", "vscode",
+              "guest", "termux", "android", "shell", "default", "ec2-user", "azureuser", "kali"}
+
+
+def system_name():
+    """Your login name if it looks like a name, else ''."""
+    try:
+        import getpass
+        n = getpass.getuser().split("\\")[-1].strip()
+    except Exception:
+        return ""
+    if not n or re.fullmatch(r"u\d+_a\d+", n, re.I) or n.lower() in NOT_A_NAME or not re.search(r"[A-Za-z]", n):
+        return ""
+    return n.capitalize()
+
+
 def _saved_name():
     try:
         from .engines import load_config
         name = load_config().get("name")
     except Exception:
         name = None
-    if name:
-        return name
-    try:
-        import getpass
-        return getpass.getuser().split("\\")[-1].capitalize() or "friend"
-    except Exception:
-        return "friend"
+    return name or system_name() or "friend"
 
 
 class TerminalUI:
@@ -409,10 +422,11 @@ class TerminalUI:
                                                            for l in lines]
         side = w >= 84
         if side:
-            size = 28 if tall >= 30 else 24
+            size = 32 if w >= 110 and tall >= 34 else 28 if tall >= 30 else 24
         else:
-            size = (28 if w >= 40 and tall >= 40 else 24 if w >= 34 and tall >= 28
-                    else 20 if w >= 28 and tall >= 20 else 0)
+            # By width only: on a phone the keyboard is often open when setup starts, and a logo sized to those
+            # few rows comes out too small to read. The card scrolls up as setup goes on anyway.
+            size = logo_size(min(40, w - 10)) if w >= 30 else 0
         if not size:
             self.console.print(Panel(Group(*words), title=head, title_align="left", border_style=self.accent,
                                      box=box.ROUNDED, padding=(1, 2)))

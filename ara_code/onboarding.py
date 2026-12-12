@@ -239,7 +239,8 @@ class Wizard:
         self.ui, self.c = ui, ui.console
         cfg = engines.load_config()
         self.steps = steps or STEPS_FULL
-        self.name = cfg.get("name") or os.environ.get("ARA_NAME") or ui.name
+        # Never suggest a system account (Termux's u0_a465) or the "friend" placeholder as your name
+        self.name = cfg.get("name") or os.environ.get("ARA_NAME") or (ui.name if ui.name != "friend" else "")
         current, model, url = None, None, None
         try:
             current, model, url = engines.resolve()

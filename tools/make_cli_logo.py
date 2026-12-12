@@ -27,7 +27,7 @@ SRC = ROOT / "ara_code" / "assets" / "logo.png"
 OUT = ROOT / "ara_code" / "logo.py"
 TILE_OUT = ROOT / "ara_code" / "assets" / "logo_tile.png"
 
-SIZES = (12, 16, 20, 24, 28, 32)            # columns; rows are half that
+SIZES = (12, 16, 20, 24, 28, 32, 36, 40)    # columns; rows are half that
 CW, CH = 24, 48                              # one cell, supersampled (divisible by 2, 3 and 8)
 DARK = np.array([24, 24, 27], float)         # what see-through parts look like on a dark terminal
 TILE = (24, 24, 27)                          # the tile behind her on light terminals

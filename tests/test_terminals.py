@@ -204,15 +204,15 @@ class LogoTests(unittest.TestCase):
 
     def test_logo_sizes(self):
         from ara_code.ui import logo_size, logo_text
-        self.assertEqual([logo_size(n) for n in (40, 30, 20, 13, 12, 11)], [32, 28, 20, 12, 12, 0])
+        self.assertEqual([logo_size(n) for n in (44, 40, 30, 20, 13, 12, 11)], [40, 40, 28, 20, 12, 12, 0])
         self.assertEqual(len(logo_text(12)), 6)
 
     def test_phones_get_a_big_logo_on_top_in_setup(self):
-        """A phone-width terminal (Termux is about 54 columns) gets her logo stacked on top at 28 columns, not a
-        12-column smudge squeezed beside the words; a short window still gets 24."""
+        """A phone-width terminal (Termux is about 50 columns) gets her logo stacked on top, as wide as fits up to 40
+        columns, even with the keyboard open (few rows); not a small smudge squeezed beside the words."""
         from rich.console import Console
         from ara_code.ui import TerminalUI
-        for (cols, lines), size in [((54, 46), 28), ((54, 30), 24), ((100, 40), 28)]:
+        for (cols, lines), size in [((54, 46), 40), ((51, 25), 40), ((44, 25), 32), ((100, 40), 28)]:
             ui = TerminalUI(interactive=False)
             ui.console = Console(file=io.StringIO(), width=cols, color_system="truecolor", force_terminal=True)
             with mock.patch("os.get_terminal_size", lambda *a, c=cols, l=lines: os.terminal_size((c, l))):
@@ -225,6 +225,12 @@ class LogoTests(unittest.TestCase):
                     if end > 0:
                         widths.append(end - m.start() + 1)
             self.assertIn(size, widths, (cols, lines, widths))
+
+    def test_system_accounts_are_not_names(self):
+        from ara_code import ui as U
+        for login, expected in [("u0_a465", ""), ("root", ""), ("ubuntu", ""), ("tarani", "Tarani"), ("12345", "")]:
+            with mock.patch("getpass.getuser", lambda l=login: l):
+                self.assertEqual(U.system_name(), expected, login)
 
     def test_too_tall_for_the_screen_falls_back_to_blocks(self):
         from rich.console import Console
