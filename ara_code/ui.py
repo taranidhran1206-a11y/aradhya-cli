@@ -274,7 +274,8 @@ class TerminalUI:
         elif w >= 84:
             size, two = 20, True
         else:  # one column (phones): as big as fits
-            size = 24 if w >= 34 and tall >= 30 else 20 if w >= 28 and tall >= 24 else 16 if w >= 22 else 0
+            size = (28 if w >= 40 and tall >= 40 else 24 if w >= 34 and tall >= 30
+                    else 20 if w >= 28 and tall >= 24 else 16 if w >= 22 else 0)
             two = False
         art, image = self._logo(size)
         if two:
@@ -400,26 +401,39 @@ class TerminalUI:
         return bool(self.picture)
 
     def setup_card(self, heading, lines, title="setup"):
-        """The card at the top of setup: her logo on the left, a few lines from her on the right."""
-        w = self.console.width
-        size = 16 if w >= 70 else 12 if w >= 44 else 0
+        """The card at the top of setup: her logo and a few lines from her. Side by side on wide terminals;
+        on narrow ones (phones) the logo goes on top, big enough to read, with her words underneath."""
+        w, tall = self.console.width, self._rows()
         head = Text.assemble((" ✦ ", self.accent), ("Aradhya Code", f"bold {self.accent}"), (f" · {title} ", MUTED))
         words = [Text(heading, style="bold"), Text("")] + [Text(l, style=MUTED) if isinstance(l, str) else l
                                                            for l in lines]
-        if size:
-            art, image = self._logo(size)
+        side = w >= 84
+        if side:
+            size = 28 if tall >= 30 else 24
+        else:
+            size = (28 if w >= 40 and tall >= 40 else 24 if w >= 34 and tall >= 28
+                    else 20 if w >= 28 and tall >= 20 else 0)
+        if not size:
+            self.console.print(Panel(Group(*words), title=head, title_align="left", border_style=self.accent,
+                                     box=box.ROUNDED, padding=(1, 2)))
+            return
+        art, image = self._logo(size)
+        if side:
             grid = Table.grid(padding=(0, 3))
             grid.add_column(width=size)
             grid.add_column(ratio=1)
             pad = max(0, (len(art) - len(words)) // 2)
-            right = Group(*([Text("")] * pad + words))
-            grid.add_row(Group(*art), right)
-            panel = Panel(grid, title=head, title_align="left", border_style=self.accent, box=box.ROUNDED,
-                          padding=(1, 2))
-            self._print_with_logo(panel, art, image)
+            grid.add_row(Group(*art), Group(*([Text("")] * pad + words)))
+            body = grid
         else:
-            self.console.print(Panel(Group(*words), title=head, title_align="left", border_style=self.accent,
-                                     box=box.ROUNDED, padding=(1, 2)))
+            logo = Table.grid()
+            logo.add_column(justify="center", width=max(size, w - 6))
+            for row in art:
+                logo.add_row(row)
+            body = Group(logo, Text(""), *words)
+        panel = Panel(body, title=head, title_align="left", border_style=self.accent, box=box.ROUNDED,
+                      padding=(1, 2))
+        self._print_with_logo(panel, art, image)
 
     def _find_spot(self, panel):
         """Where the reserved cells are: (lines up from the end of the card, column)."""

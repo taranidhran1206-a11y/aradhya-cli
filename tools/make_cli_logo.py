@@ -2,15 +2,18 @@
 
     python3 tools/make_cli_logo.py            # needs numpy and Pillow; only run when the logo changes
 
-How the text logo is made, so it looks like the picture in terminals that can't show pictures:
+How the text logo is made, so she reads clearly in terminals that can't show pictures:
 - The thin rounded frame becomes box-drawing lines (╭─╮│╰╯), gold on the left to blue on the right like the logo.
   Every terminal draws those crisply.
-- Inside, each character cell gets the block character and two colours (text and background) that look most like
-  that part of the picture. "blocks" uses ▀▄▌▐, the quadrants ▖▗▘▝▚▞▙▛▜▟ and the eighths ▁▂▃▅▆▇ ▏▎▍▋▊▉, which
-  every font has. "sextants" adds the 2×3 characters 🬀…🬻 (Unicode 13), sharper but only in newer terminals.
-  "halves" uses only ▀ ▄ █, for old console fonts (Consolas, Lucida Console) that lack the rest.
-- Real colours, averaged the way a downscaled picture would be; thin strokes (hair, flame) are thickened a little so
-  they don't fade away. Where the picture is see-through, the terminal's own background shows, as with the picture.
+- Inside, her outline comes from the logo's transparency, cut into a small grid per character cell: 2×2 for
+  "blocks" (the quadrants ▖▗▘▝▚▞▙▛▜▟ ▌▐ ▀▄ █, in every font), 2×3 for "sextants" (🬀…🬻, Unicode 13, sharper, only
+  newer terminals), 1×2 for "halves" (▀ ▄ █, for old console fonts). Each cell gets the character whose shape matches
+  that bit of her outline, so the edges of her face, hair, arm and flame stay sharp instead of smearing.
+- Colours come from the logo's own palette (seven colours, picked from it with k-means): each cell takes the palette
+  colour closest to that part of the picture, so there's no muddy in-between shading. A cell she fully covers can
+  be two colours (▀ with a background), so the gold-to-blue of her hair keeps its detail.
+- Thin strands are thickened slightly so they don't vanish; where the picture is see-through, the terminal's own
+  background shows, as with the picture.
 - Each colour also has its closest xterm-256 colour (by how it looks, CIELAB), for terminals without 24-bit colour.
 """
 import sys
@@ -29,7 +32,12 @@ CW, CH = 24, 48                              # one cell, supersampled (divisible
 DARK = np.array([24, 24, 27], float)         # what see-through parts look like on a dark terminal
 TILE = (24, 24, 27)                          # the tile behind her on light terminals
 GOLD, WHITE, BLUE = np.array([196, 160, 96]), np.array([226, 224, 214]), np.array([74, 150, 214])
-FILL, SHARPEN, THICKEN = 0.95, 1.0, 0.7
+# The logo's own colours (k-means over its opaque pixels): deep gold, gold, light gold, cream, ice, sky, blue
+PALETTE = [(194, 143, 59), (216, 177, 96), (242, 213, 118), (238, 226, 182), (216, 238, 239), (84, 209, 247),
+           (23, 141, 239)]
+SUB = {"blocks": (2, 2), "sextants": (2, 3), "halves": (1, 2)}   # outline grid per cell (across, down)
+P = 24                                       # supersampling: pixels per cell width (a cell is P × 2P)
+FILL, THRESHOLD, THICKEN = 0.98, 0.45, 1
 
 
 # ─────────────────────────── characters ───────────────────────────
@@ -92,54 +100,76 @@ def figure():
     return fig.crop(fig.getbbox())
 
 
+def patterns(kind):
+    """{bits of the cell's outline grid, row by row: the character with exactly that shape}."""
+    sx, sy = SUB[kind]
+    out = {}
+    for g, mk in masks(kind).items():
+        bits = []
+        for y in range(sy):
+            for x in range(sx):
+                part = mk[y * CH // sy:(y + 1) * CH // sy, x * CW // sx:(x + 1) * CW // sx]
+                bits.append(part.mean())
+        if all(b in (0.0, 1.0) for b in bits):  # only exact shapes (the eighths ▁▏… don't fit the grid)
+            out.setdefault(tuple(int(b) for b in bits), g)
+    return out
+
+
 def inner(cols, rows):
-    """The figure scaled into the space inside the frame, as (rgb, alpha) at supersampled resolution."""
+    """The figure scaled into the space inside the frame, as (rgb, alpha), P pixels per cell width."""
     fig = figure()
-    W, H = (cols - 2) * CW, (rows - 2) * CH
+    W, H = cols * P, rows * 2 * P
     k = min(W / fig.width, H / fig.height) * FILL
-    fig = fig.resize((max(1, int(fig.width * k)), max(1, int(fig.height * k))), Image.LANCZOS)
-    rgb = fig.convert("RGB").filter(ImageFilter.UnsharpMask(radius=2 * k, percent=int(80 * SHARPEN), threshold=2))
-    fig = Image.merge("RGBA", (*rgb.split(), fig.getchannel("A")))
+    fig = fig.resize((max(1, round(fig.width * k)), max(1, round(fig.height * k))), Image.LANCZOS)
     canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     canvas.paste(fig, ((W - fig.width) // 2, (H - fig.height) // 2), fig)
     a = np.asarray(canvas).astype(float)
-    return a[..., :3], (a[..., 3] / 255) ** THICKEN
+    alpha = canvas.getchannel("A")
+    if THICKEN:
+        alpha = alpha.filter(ImageFilter.MaxFilter(THICKEN * 2 + 1))
+    return a[..., :3], np.asarray(alpha).astype(float) / 255
+
+
+_PAL_LAB = None
+
+
+def nearest(rgb):
+    """The palette colour that looks closest (CIELAB)."""
+    global _PAL_LAB
+    if _PAL_LAB is None:
+        _PAL_LAB = np.array([_lab(c) for c in PALETTE])
+    return PALETTE[int(((_PAL_LAB - _lab(rgb)) ** 2).sum(1).argmin())]
 
 
 def fit(rgb, al, cols, rows, kind):
-    """Best character + colours for every cell: [(char, fg, bg or None)]."""
-    M = masks(kind)
-    names = list(M)
-    flat = [M[n].reshape(-1) for n in names]
-    comp = rgb * al[..., None] + DARK * (1 - al[..., None])
+    """Character + colours for every cell: [(char, fg, bg or None)]."""
+    sx, sy = SUB[kind]
+    shapes = patterns(kind)
+    cw, ch = P, 2 * P
     out = []
     for r in range(rows):
         row = []
         for c in range(cols):
-            C = comp[r * CH:(r + 1) * CH, c * CW:(c + 1) * CW].reshape(-1, 3)
-            A = al[r * CH:(r + 1) * CH, c * CW:(c + 1) * CW].reshape(-1)
-            if A.max() < 0.08:
+            A = al[r * ch:(r + 1) * ch, c * cw:(c + 1) * cw]
+            C = rgb[r * ch:(r + 1) * ch, c * cw:(c + 1) * cw]
+            bits = tuple(int(A[y * ch // sy:(y + 1) * ch // sy, x * cw // sx:(x + 1) * cw // sx].mean() >= THRESHOLD)
+                         for y in range(sy) for x in range(sx))
+            if not any(bits):
                 row.append((" ", None, None))
                 continue
-            best = None
-            for g, mk in zip(names, flat):
-                if A[mk].mean() < 0.3:
-                    continue  # never draw a character mostly over nothing
-                fg = C[mk].mean(0)
-                err = ((C[mk] - fg) ** 2).sum()
-                bg = None
-                if (~mk).any():
-                    see_through = A[~mk].mean() < 0.5
-                    bg = None if see_through else C[~mk].mean(0)
-                    err += ((C[~mk] - (DARK if see_through else bg)) ** 2).sum()
-                if best is None or err < best[0]:
-                    best = (err, g, fg, bg)
-            if best is None:
-                row.append((" ", None, None))
+
+            def colour(sl):
+                w = A[sl][..., None]
+                return nearest((C[sl] * w).sum((0, 1)) / max(w.sum(), 1e-6))
+
+            if all(bits):  # fully covered: two colours, top and bottom half
+                top, bottom = colour(np.s_[:ch // 2]), colour(np.s_[ch // 2:])
+                row.append(("█", top, None) if top == bottom else ("▀", top, bottom))
                 continue
-            _, g, fg, bg = best
-            rnd = lambda v: tuple(int(round(x)) for x in v)
-            row.append((g, rnd(fg), None if bg is None else rnd(bg)))
+            g = shapes.get(bits)
+            if g is None:  # a shape this character set can't make: the nearest one it can
+                g = min(shapes.items(), key=lambda kv: sum(a != b for a, b in zip(kv[0], bits)) or 99)[1]
+            row.append((g, colour(np.s_[:, :]), None))
         out.append(row)
     return out
 

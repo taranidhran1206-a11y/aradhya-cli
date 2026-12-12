@@ -655,7 +655,7 @@ def picture_check(ui, force=False, question="One last thing: can you see me just
     c.print()
     c.print(Text.assemble(("  ◆ ", GOLD), (question, "bold")))
     c.print()
-    if not ui.show_picture(12):
+    if not ui.show_picture(20):
         return
     r = pick([{"label": "Yes, I can see you"},
               {"label": "No, just an empty space", "hint": "I'll draw myself with coloured blocks instead"}])

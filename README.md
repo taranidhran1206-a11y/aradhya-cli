@@ -279,12 +279,12 @@ settings don't arrive), and shows her logo the best way it can:
 | Terminal | Logo |
 |---|---|
 | Kitty, Ghostty, WezTerm, iTerm2, Windows Terminal 1.22 or newer, foot, Konsole, mintty (Git Bash), xterm (sixel builds), VS Code with "Terminal › Integrated: Enable Images" on | Her real picture, also over SSH |
-| Everything else: Termux, Apple Terminal, Alacritty, older Windows Terminal, VS Code without images, mosh (Moshi, Blink and other phone apps), tmux | Her logo drawn in text: the same gold-to-blue frame, her real colours, and each character cell picks the block shape and two colours that look most like that part of the picture |
+| Everything else: Termux, Apple Terminal, Alacritty, older Windows Terminal, VS Code without images, mosh (Moshi, Blink and other phone apps), tmux | Her logo drawn in text: the same gold-to-blue frame, her outline traced sharply with block characters, and the logo's own seven colours, so her face, hair and flame stay clear |
 | 16-colour terminals | Her name |
 
-The text logo grows with your window (up to 32 columns wide when there's room) and uses the sharpest characters your
-terminal can draw: 2×3 "sextant" blocks in Kitty, Ghostty, foot and WezTerm, quadrants and eighths everywhere else,
-and only half blocks for old console fonts like Consolas. On a light background she sits on her dark tile, like the
+The text logo grows with your window (up to 32 columns wide when there's room; on a phone, setup puts it on top, 24
+to 28 columns wide) and uses the sharpest characters your terminal can draw: 2×3 "sextant" blocks in Kitty, Ghostty,
+foot and WezTerm, 2×2 quadrants everywhere else, and only half blocks for old console fonts like Consolas. On a light background she sits on her dark tile, like the
 logo.
 
 If your terminal has 24-bit colour, she notices and uses it even over SSH; with only 256 colours she picks the closest

@@ -207,6 +207,25 @@ class LogoTests(unittest.TestCase):
         self.assertEqual([logo_size(n) for n in (40, 30, 20, 13, 12, 11)], [32, 28, 20, 12, 12, 0])
         self.assertEqual(len(logo_text(12)), 6)
 
+    def test_phones_get_a_big_logo_on_top_in_setup(self):
+        """A phone-width terminal (Termux is about 54 columns) gets her logo stacked on top at 28 columns, not a
+        12-column smudge squeezed beside the words; a short window still gets 24."""
+        from rich.console import Console
+        from ara_code.ui import TerminalUI
+        for (cols, lines), size in [((54, 46), 28), ((54, 30), 24), ((100, 40), 28)]:
+            ui = TerminalUI(interactive=False)
+            ui.console = Console(file=io.StringIO(), width=cols, color_system="truecolor", force_terminal=True)
+            with mock.patch("os.get_terminal_size", lambda *a, c=cols, l=lines: os.terminal_size((c, l))):
+                ui.setup_card("Hi, I'm Aradhya", ["a", "b"])
+            import re
+            widths = []  # every ╭…╮ edge: the card's own is the full width, her logo's is `size`
+            for line in re.sub(r"\x1b\[[0-9;]*m", "", ui.console.file.getvalue()).splitlines():
+                for m in re.finditer("╭", line):
+                    end = line.find("╮", m.start())
+                    if end > 0:
+                        widths.append(end - m.start() + 1)
+            self.assertIn(size, widths, (cols, lines, widths))
+
     def test_too_tall_for_the_screen_falls_back_to_blocks(self):
         from rich.console import Console
         from ara_code.ui import TerminalUI
