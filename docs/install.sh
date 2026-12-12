@@ -98,9 +98,9 @@ case "$SOURCE" in
   http*) PKG="aradhya-code$EXTRA @ $SOURCE" ;;
   *)     PKG="$SOURCE$EXTRA" ;;
 esac
-"$VPY" -m pip install --quiet --disable-pip-version-check --upgrade --force-reinstall --no-deps "$PKG" \
+"$VPY" -m pip install --quiet --disable-pip-version-check --timeout 60 --retries 5 --upgrade --force-reinstall --no-deps "$PKG" \
   || fail "pip couldn't install Aradhya Code (see the error above)."
-"$VPY" -m pip install --quiet --disable-pip-version-check --upgrade "$PKG" \
+"$VPY" -m pip install --quiet --disable-pip-version-check --timeout 60 --retries 5 --upgrade "$PKG" \
   || fail "pip couldn't install the dependencies (see the error above)."
 
 # ── The `ara` command ─────────────────────────────────────

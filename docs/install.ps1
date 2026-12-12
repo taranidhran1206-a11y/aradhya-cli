@@ -99,9 +99,9 @@ if (-not (Test-Path $VPy)) {
 $Extra = if ($env:ARA_MINIMAL) { "" } else { "[full]" }
 if ($Source -like "http*") { $Pkg = "aradhya-code$Extra @ $Source" } else { $Pkg = "$Source$Extra" }
 Step ("Installing Aradhya Code" + $(if ($Extra) { " (with the Gemini SDK and Pillow)" } else { "" }) + "...")
-& $VPy -m pip install --quiet --disable-pip-version-check --upgrade --force-reinstall --no-deps $Pkg
+& $VPy -m pip install --quiet --disable-pip-version-check --timeout 60 --retries 5 --upgrade --force-reinstall --no-deps $Pkg
 if ($LASTEXITCODE -ne 0) { Fail "pip couldn't install Aradhya Code (see the error above)." }
-& $VPy -m pip install --quiet --disable-pip-version-check --upgrade $Pkg
+& $VPy -m pip install --quiet --disable-pip-version-check --timeout 60 --retries 5 --upgrade $Pkg
 if ($LASTEXITCODE -ne 0) { Fail "pip couldn't install the dependencies (see the error above)." }
 
 # -- The `ara` command -------------------------------------
