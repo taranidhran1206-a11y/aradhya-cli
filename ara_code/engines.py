@@ -46,8 +46,9 @@ ENGINES = [
            "gemini", login="google", default_model="gemini-flash-latest", prefer=GEMINI_PREFER, skip=GEMINI_SKIP),
     Engine("openrouter", "OpenRouter", "sign in · Claude, GPT, Gemini, Llama, Hermes and 300+ more",
            "Sign in with your browser", "openai", base="https://openrouter.ai/api/v1", env=("OPENROUTER_API_KEY",),
-           key_url="https://openrouter.ai/keys", login="openrouter", default_model="openrouter/auto",
-           prefer=(r"^anthropic/claude-sonnet", r"^google/gemini-[\d.]+-flash$", r"^openai/gpt-5[\d.]*$",
+           key_url="https://openrouter.ai/keys", login="openrouter", default_model="openrouter/free",
+           # openrouter/free picks a free model each time; openrouter/auto picks paid ones (402 on a free account)
+           prefer=(r"^openrouter/free$", r"^anthropic/claude-sonnet", r"^google/gemini-[\d.]+-flash$", r"^openai/gpt-5[\d.]*$",
                    r"^qwen/qwen[\d.]*-coder", r"^deepseek/deepseek-chat", r"^nousresearch/hermes-4",
                    r"^meta-llama/llama-[\d.]+-70b", r"^x-ai/grok-code")),
     # Paste a key
@@ -68,6 +69,11 @@ ENGINES = [
     Engine("groq", "Groq", "very fast open models", "Paste a key", "openai", base="https://api.groq.com/openai/v1",
            env=("GROQ_API_KEY",), key_url="https://console.groq.com/keys", default_model="openai/gpt-oss-120b",
            prefer=(r"gpt-oss-120b", r"llama-3\.3-70b", r"kimi", r"qwen"), skip=CHAT_SKIP),
+    Engine("nvidia", "NVIDIA", "free Nemotron models · free key, no card", "Paste a key", "openai",
+           base="https://integrate.api.nvidia.com/v1", env=("NVIDIA_API_KEY",),
+           key_url="https://build.nvidia.com/settings/api-keys", default_model="nvidia/nemotron-3-super-120b-a12b",
+           prefer=(r"nemotron-3[\w.-]*super", r"qwen[\w.-]*coder", r"nemotron-3[\w.-]*nano", r"llama-3\.3-70b"),
+           skip=CHAT_SKIP + (r"parse", r"reward", r"safety", r"retriever", r"vlm", r"vila", r"clip", r"nv-embed")),
     Engine("deepseek", "DeepSeek", "DeepSeek chat and reasoner", "Paste a key", "openai",
            base="https://api.deepseek.com/v1", env=("DEEPSEEK_API_KEY",), key_url="https://platform.deepseek.com/api_keys",
            default_model="deepseek-chat", prefer=(r"^deepseek-chat$", r"^deepseek-reasoner$")),
@@ -164,9 +170,10 @@ def credential(engine):
     stored = load_auth().get(engine.id) or {}
     if engine.login == "google":
         return {"oauth": stored} if stored.get("refresh_token") else None
-    key = env_key(engine) or stored.get("key")
+    # a key you signed in with or pasted (ara login, /key, or Aradhya's /key on Telegram) wins over the environment
+    key = stored.get("key") or env_key(engine)
     if key:
-        return {"key": key, "from": "env" if env_key(engine) else "saved", "who": stored.get("who")}
+        return {"key": key, "from": "saved" if stored.get("key") else "env", "who": stored.get("who")}
     if engine.local or engine.id == "custom":
         return {"key": None}
     return None
@@ -188,6 +195,38 @@ def describe(engine):
 
 def mask(key):
     return ("…" + key[-4:]) if key and len(key) > 8 else "set"
+
+
+# ─────────────────────────── backups ───────────────────────────
+
+def backup_setting():
+    """'auto' (every brain you've connected), or your own list [{"engine", "model"}] ([] means off)."""
+    b = load_config().get("backups", "auto")
+    return b if b == "auto" or isinstance(b, list) else "auto"
+
+
+def backup_chain(current_id=None, current_model=None):
+    """[(engine, model)] she falls back to, in order, when her brain can't answer."""
+    setting = backup_setting()
+    out = []
+    if setting == "auto":
+        for e in ENGINES:
+            # local servers may not be running, and Custom has no address on its own: only when you list them
+            if e.local or e.id == "custom" or e.id == current_id:
+                continue
+            if credential(e):
+                out.append((e, e.default_model))
+    else:
+        for item in setting:
+            e = get(item.get("engine"))
+            if e and credential(e):
+                out.append((e, item.get("model") or e.default_model))
+    seen, chain = {(current_id, current_model)}, []
+    for e, m in out:
+        if (e.id, m) not in seen:
+            seen.add((e.id, m))
+            chain.append((e, m))
+    return chain
 
 
 # ─────────────────────────── settings ───────────────────────────
@@ -296,6 +335,10 @@ def reachable(base_url, timeout=1.5):
         return False
 
 
+NO_CREDITS = ("This account has no credits, and this API isn't free, so every model will say the same. "
+              "Add credits, or pick a free brain (Gemini, Groq, NVIDIA, OpenRouter's free models)")
+
+
 def friendly_error(e):
     """Turn an HTTP or network error into one plain sentence."""
     if isinstance(e, urllib.error.HTTPError):
@@ -311,6 +354,10 @@ def friendly_error(e):
         except ValueError:
             detail = body.strip()[:160]
         detail = " (" + detail.strip()[:160] + ")" if detail else ""
+        low = body.lower()
+        if e.code == 402 or (e.code == 429 and any(w in low for w in (
+                "insufficient_quota", "no credits", "insufficient credits", "billing", "add credits"))):
+            return NO_CREDITS + detail
         if e.code in (401, 403):
             return "The key or sign-in was refused" + detail
         if e.code == 404:

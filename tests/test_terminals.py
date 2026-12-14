@@ -197,15 +197,78 @@ class LogoTests(unittest.TestCase):
 
     def test_saying_no_in_setup_sticks(self):
         from ara_code import engines
-        engines.save_config(logo="blocks")
+        engines.save_config(picture="no")
         self.assertEqual(self.detect({}), "blocks")
-        engines.save_config(logo="picture")
+        engines.save_config(picture="yes")
         self.assertEqual(self.detect({}), "sixel")
+        self.assertEqual(self.detect({"ARA_LOGO": "auto"}), "sixel")
+
+    def test_answers_from_before_are_asked_again(self):
+        """Before 0.5.5 a "no" was saved as logo=blocks and stuck for good, even after the reason was fixed."""
+        from ara_code import engines
+        engines.save_config(logo="blocks")
+        self.assertEqual(self.detect({}), "sixel")
+
+    def test_windows_terminal_as_administrator(self):
+        """Windows Terminal opened as administrator (or as the default terminal) has no WT_SESSION. Its console has a
+        hidden stand-in window, so she still knows it's a terminal app: fancy symbols and her picture."""
+        with mock.patch.object(self.t, "hosted_console", lambda: True):
+            self.t._state["probe"] = {"sixel": True, "cell": None, "answered": True}
+            with mock.patch.object(self.li, "windows_cell", lambda: (12, 26)):
+                self.assertEqual(self.detect({}), "sixel")
+                with mock.patch.dict(os.environ, {}, clear=False):
+                    os.environ.pop("ARA_CELL_PX", None)
+                    self.assertEqual(self.li.cell_pixels(), (12, 26))
+            self.t._state["probe"] = {"sixel": False, "cell": None, "answered": False}
+            self.assertEqual(self.detect({}), "sixel")  # its answer got lost: still try her picture
+            self.t._state["probe"] = {"sixel": False, "cell": None, "answered": True}
+            self.assertEqual(self.detect({}), "blocks")  # an old one that said it can't
+        self.t._state["probe"] = {"sixel": False, "cell": None, "answered": False}
+        self.assertEqual(self.detect({}), "blocks")  # not a terminal app on Windows: no guessing
+
+    def test_plain_symbols_only_in_the_classic_console(self):
+        self.t._state["plain"] = None
+        with mock.patch.object(self.t.os, "name", "nt"), mock.patch.dict(os.environ, {}, clear=False), \
+                mock.patch.object(self.t, "console_font", lambda: "Consolas"):
+            for k in ("WT_SESSION", "TERM_PROGRAM", "ConEmuPID", "TERMINAL_EMULATOR", "ALACRITTY_WINDOW_ID",
+                      "WEZTERM_PANE", "ARA_ASCII"):
+                os.environ.pop(k, None)
+            with mock.patch.object(self.t, "hosted_console", lambda: True):
+                self.assertFalse(self.t.plain_symbols())
+            self.t._state["plain"] = None
+            with mock.patch.object(self.t, "hosted_console", lambda: False):
+                self.assertTrue(self.t.plain_symbols())
+        self.t._state["plain"] = False
 
     def test_logo_sizes(self):
         from ara_code.ui import logo_size, logo_text
-        self.assertEqual([logo_size(n) for n in (40, 30, 20, 13, 12, 11)], [32, 28, 20, 12, 12, 0])
+        self.assertEqual([logo_size(n) for n in (44, 40, 30, 20, 13, 12, 11)], [40, 40, 28, 20, 12, 12, 0])
         self.assertEqual(len(logo_text(12)), 6)
+
+    def test_phones_get_a_big_logo_on_top_in_setup(self):
+        """A phone-width terminal (Termux is about 50 columns) gets her logo stacked on top, as wide as fits up to 40
+        columns, even with the keyboard open (few rows); not a small smudge squeezed beside the words."""
+        from rich.console import Console
+        from ara_code.ui import TerminalUI
+        for (cols, lines), size in [((54, 46), 40), ((51, 25), 40), ((44, 25), 32), ((100, 40), 28)]:
+            ui = TerminalUI(interactive=False)
+            ui.console = Console(file=io.StringIO(), width=cols, color_system="truecolor", force_terminal=True)
+            with mock.patch("os.get_terminal_size", lambda *a, c=cols, l=lines: os.terminal_size((c, l))):
+                ui.setup_card("Hi, I'm Aradhya", ["a", "b"])
+            import re
+            widths = []  # every ╭…╮ edge: the card's own is the full width, her logo's is `size`
+            for line in re.sub(r"\x1b\[[0-9;]*m", "", ui.console.file.getvalue()).splitlines():
+                for m in re.finditer("╭", line):
+                    end = line.find("╮", m.start())
+                    if end > 0:
+                        widths.append(end - m.start() + 1)
+            self.assertIn(size, widths, (cols, lines, widths))
+
+    def test_system_accounts_are_not_names(self):
+        from ara_code import ui as U
+        for login, expected in [("u0_a465", ""), ("root", ""), ("ubuntu", ""), ("tarani", "Tarani"), ("12345", "")]:
+            with mock.patch("getpass.getuser", lambda l=login: l):
+                self.assertEqual(U.system_name(), expected, login)
 
     def test_too_tall_for_the_screen_falls_back_to_blocks(self):
         from rich.console import Console

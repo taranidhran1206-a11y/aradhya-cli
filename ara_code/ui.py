@@ -1,6 +1,7 @@
 """Terminal UI for Aradhya Code, styled after Claude Code."""
 import os
 import random
+import re
 import signal
 import sys
 import threading
@@ -225,19 +226,31 @@ class EscWatcher:
 
 # ─────────────────────────── main UI ───────────────────────────
 
+# Account names that aren't a person's name: Android's per-app users (Termux runs as u0_a465 and the like) and
+# the usual system and cloud accounts. She asks instead of calling you one of these.
+NOT_A_NAME = {"root", "user", "admin", "administrator", "ubuntu", "debian", "pi", "runner", "codespace", "vscode",
+              "guest", "termux", "android", "shell", "default", "ec2-user", "azureuser", "kali"}
+
+
+def system_name():
+    """Your login name if it looks like a name, else ''."""
+    try:
+        import getpass
+        n = getpass.getuser().split("\\")[-1].strip()
+    except Exception:
+        return ""
+    if not n or re.fullmatch(r"u\d+_a\d+", n, re.I) or n.lower() in NOT_A_NAME or not re.search(r"[A-Za-z]", n):
+        return ""
+    return n.capitalize()
+
+
 def _saved_name():
     try:
         from .engines import load_config
         name = load_config().get("name")
     except Exception:
         name = None
-    if name:
-        return name
-    try:
-        import getpass
-        return getpass.getuser().split("\\")[-1].capitalize() or "friend"
-    except Exception:
-        return "friend"
+    return name or system_name() or "friend"
 
 
 class TerminalUI:
@@ -273,8 +286,8 @@ class TerminalUI:
             size, two = 24, True
         elif w >= 84:
             size, two = 20, True
-        else:  # one column (phones): as big as fits
-            size = 24 if w >= 34 and tall >= 30 else 20 if w >= 28 and tall >= 24 else 16 if w >= 22 else 0
+        else:  # one column (phones): as wide as fits, up to 40 columns, like setup; bigger is clearer
+            size = logo_size(min(40, w - 10)) if w >= 22 else 0
             two = False
         art, image = self._logo(size)
         if two:
@@ -400,26 +413,40 @@ class TerminalUI:
         return bool(self.picture)
 
     def setup_card(self, heading, lines, title="setup"):
-        """The card at the top of setup: her logo on the left, a few lines from her on the right."""
-        w = self.console.width
-        size = 16 if w >= 70 else 12 if w >= 44 else 0
+        """The card at the top of setup: her logo and a few lines from her. Side by side on wide terminals;
+        on narrow ones (phones) the logo goes on top, big enough to read, with her words underneath."""
+        w, tall = self.console.width, self._rows()
         head = Text.assemble((" ✦ ", self.accent), ("Aradhya Code", f"bold {self.accent}"), (f" · {title} ", MUTED))
         words = [Text(heading, style="bold"), Text("")] + [Text(l, style=MUTED) if isinstance(l, str) else l
                                                            for l in lines]
-        if size:
-            art, image = self._logo(size)
+        side = w >= 84
+        if side:
+            size = 32 if w >= 110 and tall >= 34 else 28 if tall >= 30 else 24
+        else:
+            # By width only: on a phone the keyboard is often open when setup starts, and a logo sized to those
+            # few rows comes out too small to read. The card scrolls up as setup goes on anyway.
+            size = logo_size(min(40, w - 10)) if w >= 30 else 0
+        if not size:
+            self.console.print(Panel(Group(*words), title=head, title_align="left", border_style=self.accent,
+                                     box=box.ROUNDED, padding=(1, 2)))
+            return
+        art, image = self._logo(size)
+        if side:
             grid = Table.grid(padding=(0, 3))
             grid.add_column(width=size)
             grid.add_column(ratio=1)
             pad = max(0, (len(art) - len(words)) // 2)
-            right = Group(*([Text("")] * pad + words))
-            grid.add_row(Group(*art), right)
-            panel = Panel(grid, title=head, title_align="left", border_style=self.accent, box=box.ROUNDED,
-                          padding=(1, 2))
-            self._print_with_logo(panel, art, image)
+            grid.add_row(Group(*art), Group(*([Text("")] * pad + words)))
+            body = grid
         else:
-            self.console.print(Panel(Group(*words), title=head, title_align="left", border_style=self.accent,
-                                     box=box.ROUNDED, padding=(1, 2)))
+            logo = Table.grid()
+            logo.add_column(justify="center", width=max(size, w - 6))
+            for row in art:
+                logo.add_row(row)
+            body = Group(logo, Text(""), *words)
+        panel = Panel(body, title=head, title_align="left", border_style=self.accent, box=box.ROUNDED,
+                      padding=(1, 2))
+        self._print_with_logo(panel, art, image)
 
     def _find_spot(self, panel):
         """Where the reserved cells are: (lines up from the end of the card, column)."""
@@ -460,6 +487,10 @@ class TerminalUI:
     # ── misc output ──
     def info(self, msg, style=MUTED):
         self.console.print(Text(msg, style=style))
+
+    def notice(self, msg):
+        """One line that doesn't stop her (e.g. a backup brain took over)."""
+        self.console.print(Text("  ↪ ", style=GOLD) + Text(msg, style=MUTED))
 
     def error(self, msg):
         self._stop_live()

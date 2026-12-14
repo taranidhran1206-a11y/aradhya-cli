@@ -4,3 +4,6 @@ build/
 dist/
 .venv/
 .env
+
+# Downloaded packages never belong in the repo (every install downloads the whole repo zip)
+*.whl

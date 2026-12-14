@@ -239,7 +239,8 @@ class Wizard:
         self.ui, self.c = ui, ui.console
         cfg = engines.load_config()
         self.steps = steps or STEPS_FULL
-        self.name = cfg.get("name") or os.environ.get("ARA_NAME") or ui.name
+        # Never suggest a system account (Termux's u0_a465) or the "friend" placeholder as your name
+        self.name = cfg.get("name") or os.environ.get("ARA_NAME") or (ui.name if ui.name != "friend" else "")
         current, model, url = None, None, None
         try:
             current, model, url = engines.resolve()
@@ -321,7 +322,7 @@ class Wizard:
         v = ask("", default=self.name or "")
         if v is BACK:
             return BACK
-        self.name = v or self.name or "friend"
+        self.name = clean_name(v) or self.name or "friend"
         self.ui.name = self.name
         self.done_line("You", self.name)
 
@@ -567,7 +568,7 @@ class Wizard:
             try:
                 for kind, val in prov.stream([{"role": "user", "text": "Say hi to me in under eight words."}],
                                              f"You are Aradhya, a warm coding assistant. The user is {self.name}.",
-                                             [], temperature=0.7):
+                                             [], temperature=0.7, effort="low"):  # a quick hello, no long thinking
                     if kind == "text":
                         reply.append(val)
                     if time.time() - t0 > 60:
@@ -575,21 +576,28 @@ class Wizard:
             except Exception as ex:  # noqa: BLE001
                 err = ex
         if err is None and "".join(reply).strip():
+            asked = self.model
             self.model = getattr(prov, "model", self.model)
             said = " ".join("".join(reply).split())[:70]
             self.done_line("Check", f"“{said}”", style=f"italic {GOLD}")
             self.c.print(Text(f"             answered in {time.time() - t0:.1f}s", style=FAINT))
+            if self.model != asked:
+                self.c.print(Text(f"             {asked} didn't answer, so I'll use {self.model}", style=FAINT))
             return None
-        self.warn("She couldn't answer: " + (str(err) if err else "the reply came back empty").splitlines()[0][:200])
-        r = pick([{"label": "Try again"}, {"label": "Pick another model"}, {"label": "Pick another brain"},
-                  {"label": "Skip the check", "hint": "save it anyway"}])
-        if r is BACK or r == 1:
+        msg = str(err) if err else "the reply came back empty"
+        lines = msg.splitlines()
+        self.warn("She couldn't answer: " + lines[0][:200])
+        for extra in lines[1:6]:  # what each model said, so the reason is on screen
+            self.c.print(Text("   " + extra[:200], style=FAINT))
+        items = [{"label": "Try again", "go": "Check"}, {"label": "Pick another model", "go": "Model"},
+                 {"label": "Pick another brain", "go": "Brain"},
+                 {"label": "Skip the check", "hint": "save it anyway", "go": None}]
+        if "no credits" in msg:  # trying again or another model can't help
+            items = [items[2], items[1], items[3]]
+        r = pick(items)
+        if r is BACK:
             return "Model"
-        if r == 0:
-            return "Check"
-        if r == 2:
-            return "Brain"
-        return None
+        return items[r]["go"]
 
     def step_careful(self):
         self.question("How careful should I be?", "Shift+Tab changes this inside a session.")
@@ -600,6 +608,13 @@ class Wizard:
             return BACK
         self.mode = MODE_CHOICES[r][0]
         self.done_line("Careful", MODE_CHOICES[r][1].lower() + " · " + MODE_CHOICES[r][2])
+
+
+def clean_name(v):
+    """What he typed as his name, without stray symbols from the keyboard ("Tarani\\" -> "Tarani")."""
+    import re
+    v = re.sub(r"[\\/|`\"<>{}\[\]^~*_=+#@$%&;:]+", " ", str(v or ""))
+    return " ".join(v.split())[:40]
 
 
 def _is_auth_error(ex):
@@ -647,7 +662,7 @@ def setup(ui, first_run=False):
 def picture_check(ui, force=False, question="One last thing: can you see me just below?"):
     """Terminals can claim to draw pictures and then not. Ask once, and remember the answer."""
     from . import logo_img
-    if not force and (engines.load_config().get("logo") or os.environ.get("ARA_LOGO")):
+    if not force and (engines.load_config().get("picture") or os.environ.get("ARA_LOGO")):
         return
     if logo_img.detect() not in ("kitty", "iterm", "sixel"):
         return
@@ -655,15 +670,16 @@ def picture_check(ui, force=False, question="One last thing: can you see me just
     c.print()
     c.print(Text.assemble(("  ◆ ", GOLD), (question, "bold")))
     c.print()
-    if not ui.show_picture(12):
+    if not ui.show_picture(20):
         return
     r = pick([{"label": "Yes, I can see you"},
               {"label": "No, just an empty space", "hint": "I'll draw myself with coloured blocks instead"}])
     if r == 1:
-        engines.save_config(logo="blocks")
-        c.print(Text("  ✓ Got it. I'll use blocks in this terminal from now on.", style=GREEN))
+        engines.save_config(picture="no")
+        c.print(Text("  ✓ Got it. I'll use blocks in this terminal from now on (ara doctor asks again).",
+                     style=GREEN))
     elif r == 0:
-        engines.save_config(logo="picture")
+        engines.save_config(picture="yes")
 
 
 def summary(ui, w):
@@ -786,6 +802,86 @@ def do_logout(ui, engine_id=None):
     c.print(Text(f"  ✓ Signed out of {e.name}. Its saved key or sign-in is gone.", style=GREEN))
     if engines.env_key(e):
         c.print(Text(f"    (A key is still set in your environment: {', '.join(e.env)})", style=MUTED))
+    return 0
+
+
+def backup_cmd(ui, arg="", current=None):
+    """`ara backup` and /backup: the brains she falls back to when hers can't answer."""
+    c = ui.console
+    if current is None:
+        try:
+            e, m, _ = engines.resolve()
+            current = (e.id, m) if e else (None, None)
+        except ValueError:
+            current = (None, None)
+    parts = (arg or "").split()
+    sub = parts[0].lower() if parts else ""
+    setting = engines.backup_setting()
+    if sub == "auto":
+        engines.save_config(backups="auto")
+    elif sub in ("off", "none", "clear"):
+        engines.save_config(backups=[])
+    elif sub == "add" and len(parts) >= 2:
+        e = engines.get(parts[1])
+        if not e:
+            ui.error(f"Unknown brain '{parts[1]}'. Try: " + ", ".join(x.id for x in engines.ENGINES))
+            return 1
+        cur = [] if setting == "auto" else list(setting)
+        cur.append({"engine": e.id, "model": " ".join(parts[2:]) or e.default_model})
+        engines.save_config(backups=cur)
+        if not engines.credential(e):
+            c.print(Text(f"  {e.name} isn't connected yet, so she'll skip it until you run: ara login {e.id}",
+                         style=MUTED))
+    elif sub in ("remove", "rm", "del") and len(parts) >= 2 and parts[1].isdigit():
+        cur = [{"engine": e.id, "model": m} for e, m in engines.backup_chain(*current)]
+        i = int(parts[1]) - 1
+        if not 0 <= i < len(cur):
+            ui.error(f"Pick a number from 1 to {len(cur)}.")
+            return 1
+        cur.pop(i)
+        engines.save_config(backups=cur)
+    elif sub:
+        ui.error("Try: /backup · /backup add openrouter [model] · /backup remove 1 · /backup auto · /backup off")
+        return 1
+    chain = engines.backup_chain(*current)
+    auto = engines.backup_setting() == "auto"
+    head = "Backups (automatic: every brain you've connected)" if auto else "Backups"
+    c.print(Text.assemble(("  ✦ ", GOLD), (head, f"bold {GOLD}")))
+    if chain:
+        for i, (e, m) in enumerate(chain, 1):
+            c.print(Text.assemble((f"  {i}. ", MUTED), (e.name, "bold"), (f" · {m}", MUTED)))
+    else:
+        c.print(Text("  none" + ("" if auto else " (off)") + ". If her brain can't answer, she stops and tells you.",
+                     style=MUTED))
+    c.print(Text("  /backup add <brain> [model] · /backup remove <n> · /backup auto · /backup off", style=FAINT))
+    c.print()
+    return 0
+
+
+def key_cmd(ui, engine_id=None, key=None):
+    """/key <brain> <key>: check a key works, then save it (shared with Aradhya on Telegram and the rest)."""
+    c = ui.console
+    e = engines.get(engine_id) if engine_id else None
+    if not e or not key:
+        ui.error("Send it like this: /key openai sk-…  (brains: " +
+                 ", ".join(x.id for x in engines.ENGINES if x.env and not x.local) + ")")
+        return 1
+    if e.login == "google":
+        ui.error("Google signs in instead: /login google")
+        return 1
+    key = key.strip().strip("`'\"")
+    try:
+        with Spinner(c, f"Checking your {e.name} key"):
+            engines.list_models(e, cred={"key": key})
+    except Exception as ex:  # noqa: BLE001
+        if _is_auth_error(ex):
+            ui.error(f"{e.name} didn't accept that key. Nothing saved.")
+            return 1
+        c.print(Text(f"  Couldn't check it right now ({engines.friendly_error(ex)}), saving it anyway.", style=MUTED))
+    engines.save_auth(e.id, {"type": "key", "key": key})
+    c.print(Text(f"  ✓ {e.name} key saved ({engines.mask(key)}). It backs her up automatically; switch with /model.",
+                 style=GREEN))
+    c.print()
     return 0
 
 

@@ -76,6 +76,7 @@ The first time you run `ara` (or right after the installer), she sets herself up
 ```bash
 ara setup            # everything again
 ara model            # another brain or model (/model does this inside a session)
+ara backup           # brains she switches to when hers is out of quota or down (/backup inside a session)
 ara login            # sign in or add a key: ara login google, ara login openrouter, ara login anthropic…
 ara logout           # remove a saved key or sign-in
 ara auth             # what she's connected to
@@ -136,6 +137,9 @@ Type `/` to see this list with descriptions:
 | `/compact` | Summarizes a long conversation to free up space (she also does this by herself when it gets very long) |
 | `/mode` | Changes how careful she is: `default`, `accept-edits` or `yolo` |
 | `/model` | Picks another model or brain from a list, or switches straight away: `/model gemini-3.8-flash` |
+| `/backup` | Her backup brains: `/backup add openrouter`, `/backup remove 1`, `/backup auto`, `/backup off` |
+| `/login` | Signs in on the website (`/login openrouter`, `/login google`) or connects another brain, without leaving the session |
+| `/key` | Pastes a key: `/key groq gsk_…`. She checks it works before saving |
 | `/skills` | Her skills; `/<skill-name>` runs one, e.g. `/code-review my branch` |
 | `/learn` | Saves how she just did something as a skill: `/learn`, or `/learn the deploy steps` |
 | `/memory` | What she remembers about you and your setup |
@@ -263,6 +267,17 @@ Every conversation is saved per folder in `~/.aradhya/sessions/`. The welcome sc
 | Hermes Agent | Its API server, here or on EC2 (`:8642/v1`) | `hermes` |
 | Anything OpenAI-compatible | An address, and a key if it needs one | `custom` |
 
+### When her brain fails
+
+If her brain is out of quota, refuses the key, doesn't have the model or can't be reached before it starts answering,
+the next brain you've connected answers instead. She says so in one line and keeps using it for the rest of the
+session. By default her backups are every brain you've connected (not local servers like Ollama, which may not be
+running); `ara backup` or `/backup` shows them, and you can set your own list or turn it off. If none of them can
+answer, she tells you what each one said and how to fix it: `/model`, `/login openrouter`, or `/key <brain> <key>`.
+
+Keys and sign-ins live in `~/.aradhya/auth.json`, shared with Aradhya on Telegram and the other chats, so a key you
+send her there works here too. A key you sign in with or paste wins over one in your environment.
+
 For one session only, flags still work:
 
 ```bash
@@ -279,16 +294,20 @@ settings don't arrive), and shows her logo the best way it can:
 | Terminal | Logo |
 |---|---|
 | Kitty, Ghostty, WezTerm, iTerm2, Windows Terminal 1.22 or newer, foot, Konsole, mintty (Git Bash), xterm (sixel builds), VS Code with "Terminal › Integrated: Enable Images" on | Her real picture, also over SSH |
-| Everything else: Termux, Apple Terminal, Alacritty, older Windows Terminal, VS Code without images, mosh (Moshi, Blink and other phone apps), tmux | Her logo drawn in text: the same gold-to-blue frame, her real colours, and each character cell picks the block shape and two colours that look most like that part of the picture |
+| Everything else: Termux, Apple Terminal, Alacritty, older Windows Terminal, VS Code without images, mosh (Moshi, Blink and other phone apps), tmux | Her logo drawn in text: the same gold-to-blue frame, her outline traced sharply with block characters, and the logo's own seven colours, so her face, hair and flame stay clear |
 | 16-colour terminals | Her name |
 
-The text logo grows with your window (up to 32 columns wide when there's room) and uses the sharpest characters your
-terminal can draw: 2×3 "sextant" blocks in Kitty, Ghostty, foot and WezTerm, quadrants and eighths everywhere else,
-and only half blocks for old console fonts like Consolas. On a light background she sits on her dark tile, like the
+The text logo grows with your window (up to 32 columns wide when there's room; on a phone, setup puts it on top, 24
+to 28 columns wide) and uses the sharpest characters your terminal can draw: 2×3 "sextant" blocks in Kitty, Ghostty,
+foot and WezTerm, 2×2 quadrants everywhere else, and only half blocks for old console fonts like Consolas. On a light background she sits on her dark tile, like the
 logo.
 
 If your terminal has 24-bit colour, she notices and uses it even over SSH; with only 256 colours she picks the closest
 ones by how they look. If her colours still look off, add `COLORTERM=truecolor` to `~/.aradhya/.env`.
+
+Windows Terminal is recognised however it was opened, including as administrator or as the default terminal for a
+PowerShell window (those don't set `WT_SESSION`), so it gets her picture and the fancy symbols. If it doesn't say how
+big its characters are, she sizes the picture from your display scaling.
 
 The first time she draws a picture during setup, she asks whether you can see it. Say no and she uses the text logo in
 that terminal from then on, so you never get an empty box. `ara doctor` shows which one she's using.
@@ -330,7 +349,7 @@ Setup saves her settings in `~/.aradhya/config.json` (brain, model, your name, h
 
 **"Your Google sign-in expired"**: run `ara login google`. Sign-ins from a Google client in "Testing" mode only last 7 days.
 
-**"Gemini didn't answer (busy or out of quota)"**: she already waited and tried other models. Wait a minute, try `/model gemini-3.8-flash`, or use your own key instead of a shared one.
+**"Gemini didn't answer (busy or out of quota)"**: she already waited and tried other models. Connect a second brain (`/login openrouter` or `/key groq …`) and she'll switch to it by herself next time, or wait a minute, try `/model gemini-3.8-flash`, or use your own key instead of a shared one.
 
 **Boxes or question marks instead of symbols**: you're in the classic Windows console with a font that lacks them. She
 normally notices and switches to plain symbols; if she didn't, set `ARA_ASCII=1`. Windows Terminal (free in the

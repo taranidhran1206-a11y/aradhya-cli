@@ -21,13 +21,16 @@ SEXTANT_TERMS = ("kitty", "ghostty", "foot", "wezterm")
 
 
 def preference():
-    """ARA_LOGO, else what setup saved after asking whether the picture showed up ('picture' / 'blocks' / 'off')."""
+    """ARA_LOGO, else 'blocks' if setup asked "can you see me?" and the answer was no. Answers saved before 0.5.5
+    (under "logo") are asked again once: until then Windows Terminal opened as administrator wasn't recognised."""
     forced = os.environ.get("ARA_LOGO", "").strip().lower()
+    if forced == "auto":
+        return ""
     if forced:
         return forced
     try:
         from .engines import load_config
-        return (load_config().get("logo") or "").lower()
+        return "blocks" if str(load_config().get("picture") or "").lower() == "no" else ""
     except Exception:
         return ""
 
@@ -58,6 +61,10 @@ def detect():
     if name.startswith(("iterm2", "wezterm")):
         return "iterm"
     if caps["sixel"] and cell_pixels():
+        return "sixel"
+    if not caps.get("answered") and (env.get("WT_SESSION") or termcaps.hosted_console()) and not termcaps.in_multiplexer():
+        # Windows Terminal always answers; no answer means reading it failed here, not that it can't draw her.
+        # Every Windows Terminal since 1.22 draws sixel pictures, and setup asks "can you see me?" anyway.
         return "sixel"
     return "blocks"
 
@@ -105,7 +112,22 @@ def cell_pixels():
     cell = termcaps.probe()["cell"]
     if cell:
         return cell
-    return (10, 21) if os.environ.get("WT_SESSION") else None
+    if os.environ.get("WT_SESSION") or termcaps.hosted_console():
+        return windows_cell()
+    return None
+
+
+def windows_cell():
+    """Windows Terminal's default character size (Cascadia Mono 12pt is about 10×21 pixels), scaled by the display
+    scaling (125% → 12×26), for when it doesn't say."""
+    scale = 1.0
+    try:
+        import ctypes
+        scale = ctypes.windll.user32.GetDpiForSystem() / 96.0
+    except Exception:
+        pass
+    scale = min(3.0, max(1.0, scale))
+    return int(10 * scale), int(21 * scale)
 
 
 def _png_bytes():
