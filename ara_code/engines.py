@@ -164,9 +164,10 @@ def credential(engine):
     stored = load_auth().get(engine.id) or {}
     if engine.login == "google":
         return {"oauth": stored} if stored.get("refresh_token") else None
-    key = env_key(engine) or stored.get("key")
+    # a key you signed in with or pasted (ara login, /key, or Aradhya's /key on Telegram) wins over the environment
+    key = stored.get("key") or env_key(engine)
     if key:
-        return {"key": key, "from": "env" if env_key(engine) else "saved", "who": stored.get("who")}
+        return {"key": key, "from": "saved" if stored.get("key") else "env", "who": stored.get("who")}
     if engine.local or engine.id == "custom":
         return {"key": None}
     return None
@@ -188,6 +189,38 @@ def describe(engine):
 
 def mask(key):
     return ("…" + key[-4:]) if key and len(key) > 8 else "set"
+
+
+# ─────────────────────────── backups ───────────────────────────
+
+def backup_setting():
+    """'auto' (every brain you've connected), or your own list [{"engine", "model"}] ([] means off)."""
+    b = load_config().get("backups", "auto")
+    return b if b == "auto" or isinstance(b, list) else "auto"
+
+
+def backup_chain(current_id=None, current_model=None):
+    """[(engine, model)] she falls back to, in order, when her brain can't answer."""
+    setting = backup_setting()
+    out = []
+    if setting == "auto":
+        for e in ENGINES:
+            # local servers may not be running, and Custom has no address on its own: only when you list them
+            if e.local or e.id == "custom" or e.id == current_id:
+                continue
+            if credential(e):
+                out.append((e, e.default_model))
+    else:
+        for item in setting:
+            e = get(item.get("engine"))
+            if e and credential(e):
+                out.append((e, item.get("model") or e.default_model))
+    seen, chain = {(current_id, current_model)}, []
+    for e, m in out:
+        if (e.id, m) not in seen:
+            seen.add((e.id, m))
+            chain.append((e, m))
+    return chain
 
 
 # ─────────────────────────── settings ───────────────────────────

@@ -9,6 +9,7 @@ Every provider's stream() yields events:
   ("text", str)            a piece of the reply
   ("tool_call", dict)      {"id", "name", "args", "sig"}
   ("usage", (in, out))     token counts for this request
+  ("notice", str)          one line for the person (e.g. a backup brain took over)
 """
 import base64
 import json
@@ -41,6 +42,7 @@ class GeminiProvider:
         if not cred:
             raise ProviderError("No Gemini key or Google sign-in yet. Run: ara setup")
         self.cred = cred
+        self.attempts = 3  # rounds of retrying busy models; 1 when a backup brain can take over instead
         self.api_key = cred.get("key")
         self.model = model or os.environ.get("ARA_MODEL") or GEMINI_FALLBACKS[0]
         self._client = None
@@ -107,7 +109,7 @@ class GeminiProvider:
         contents = self._contents(history)
         order = [self.model] + [m for m in GEMINI_FALLBACKS if m != self.model]
         errors = []
-        for attempt in range(3):
+        for attempt in range(self.attempts):
             busy = []
             for model in order:
                 started = False
@@ -194,7 +196,7 @@ class GeminiProvider:
         data = json.dumps(body).encode()
         order = [self.model] + [m for m in GEMINI_FALLBACKS if m != self.model]
         errors = []
-        for attempt in range(3):
+        for attempt in range(self.attempts):
             busy = []
             for model in order:
                 url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse"
@@ -330,6 +332,102 @@ class OpenAIProvider:
             yield ("tool_call", {"id": c["id"] or _new_id(), "name": c["name"], "args": args, "sig": None})
 
 
+# ─────────────────────────── backups ───────────────────────────
+
+def _label(prov):
+    from . import engines
+    e = engines.get(prov.name)
+    return f"{e.name if e else prov.name} · {prov.model}"
+
+
+def _reason(err):
+    """A few words on why a brain failed, for the one-line notice."""
+    msg = str(err).splitlines()[0] if str(err) else ""
+    low = msg.lower()
+    if "quota" in low or "429" in low or "rate limit" in low or "busy" in low:
+        return "is out of quota or busy"
+    if "refused" in low or "401" in low or "403" in low:
+        return "refused the key or sign-in"
+    if "isn't connected" in low or low.startswith("no ") and "key" in low:
+        return "isn't connected"
+    if "wasn't found" in low or "404" in low or "not found" in low:
+        return "doesn't have that model"
+    if "couldn't reach" in low or "timed out" in low:
+        return "couldn't be reached"
+    return "didn't answer (" + msg[:80] + ")"
+
+
+class Failover:
+    """Her brain, plus backups. When it can't answer (out of quota, missing, down), the next connected brain
+    answers instead, she says so in one line, and keeps using it for the rest of the session.
+    Backups come from ~/.aradhya/config.json: "auto" (every brain you've connected, the default), a list, or []."""
+
+    def __init__(self, primary):
+        self.__dict__["current"] = primary
+
+    @property
+    def name(self):
+        return self.current.name
+
+    @property
+    def model(self):
+        return self.current.model
+
+    @model.setter
+    def model(self, value):
+        self.current.model = value
+
+    def __getattr__(self, attr):  # base, cred, … of the brain she's using now
+        cur = self.__dict__.get("current")
+        if cur is None:
+            raise AttributeError(attr)
+        return getattr(cur, attr)
+
+    def __setattr__(self, attr, value):
+        if attr in ("current", "model"):
+            object.__setattr__(self, attr, value)
+        else:
+            setattr(self.current, attr, value)
+
+    def stream(self, history, system, tools, temperature=0.4):
+        from . import engines
+        backups = engines.backup_chain(self.current.name, self.current.model)
+        if hasattr(self.current, "attempts"):
+            self.current.attempts = 1 if backups else 3
+        candidates = [lambda: self.current] + [lambda e=e, m=m: provider_for(e, m) for e, m in backups]
+        tried = []
+        for i, make in enumerate(candidates):
+            try:
+                prov = make()
+            except ProviderError as e:
+                tried.append(f"{e}".splitlines()[0])
+                continue
+            if i and hasattr(prov, "attempts"):
+                prov.attempts = 1 if i < len(candidates) - 1 else 3
+            started = False
+            try:
+                for ev in prov.stream(history, system, tools, temperature):
+                    if not started:
+                        started = True
+                        if i:
+                            self.current = prov
+                            yield ("notice", f"{tried[0]}, so {_label(prov)} took over for this session.")
+                    yield ev
+                if i and not started:
+                    self.current = prov
+                return
+            except ProviderError as e:
+                if started or not backups:
+                    raise
+                tried.append(f"{_label(prov)} {_reason(e)}")
+        raise ProviderError("None of her brains answered:\n" + "\n".join(tried) +
+                            "\nSwitch: /model · Sign in on the website: /login openrouter · Paste a key: /key <brain> <key>")
+
+
+def with_backups(provider):
+    return provider if isinstance(provider, (Failover, ScriptedProvider)) else Failover(provider)
+
+
 # ─────────────────────────── Scripted (tests) ───────────────────────────
 
 class ScriptedProvider:
@@ -370,7 +468,7 @@ def make_provider(kind=None, model=None, base_url=None):
         raise ProviderError(str(e))
     if engine is None:
         raise ProviderError("NOT_SET_UP")
-    return provider_for(engine, model, base_url)
+    return with_backups(provider_for(engine, model, base_url))
 
 
 def provider_for(engine, model, base_url=None, cred=None):
