@@ -201,7 +201,7 @@ def probe():
            "background": None}
     if sys.stdin.isatty() and sys.stdout.isatty():
         slow = bool(os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY"))
-        reply = _ask(QUERY, DA1, timeout=2.0 if slow else 0.6)
+        reply = _ask(QUERY, DA1, timeout=2.0 if slow else 1.0 if os.name == "nt" else 0.6)
         res.update(parse_reply(reply))
         m = DA1.search(reply)
         if m:

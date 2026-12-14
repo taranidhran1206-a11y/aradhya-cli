@@ -197,21 +197,74 @@ class LogoTests(unittest.TestCase):
 
     def test_saying_no_in_setup_sticks(self):
         from ara_code import engines
-        engines.save_config(logo="blocks")
+        engines.save_config(picture="no")
         self.assertEqual(self.detect({}), "blocks")
-        engines.save_config(logo="picture")
+        self.assertEqual(self.li.text_style(), "name")  # no picture means her name, not a blocky portrait
+        engines.save_config(picture="yes")
         self.assertEqual(self.detect({}), "sixel")
+
+    def test_answers_from_before_are_asked_again(self):
+        """Before 0.5.4 a "no" was saved as logo=blocks and stuck for good; pictures work in more terminals now."""
+        from ara_code import engines
+        engines.save_config(logo="blocks")
+        self.assertEqual(self.detect({}), "sixel")
+
+    def test_logo_settings(self):
+        self.assertEqual(self.detect({"ARA_LOGO": "name"}), "blocks")
+        self.assertEqual(self.detect({"ARA_LOGO": "portrait"}), "blocks")
+        with mock.patch.dict(os.environ, {"ARA_LOGO": "portrait"}):
+            self.assertEqual(self.li.text_style(), "portrait")
+        with mock.patch.dict(os.environ, {"ARA_LOGO": "sextants"}):
+            self.assertEqual(self.li.text_style(), "portrait")
+        with mock.patch.dict(os.environ, {"ARA_LOGO": "name"}):
+            self.assertEqual(self.li.text_style(), "name")
+        self.assertEqual(self.detect({"ARA_LOGO": "off"}), "off")
+        self.assertEqual(self.detect({"ARA_LOGO": "auto"}), "sixel")
 
     def test_logo_sizes(self):
         from ara_code.ui import logo_size, logo_text
         self.assertEqual([logo_size(n) for n in (44, 40, 30, 20, 13, 12, 11)], [40, 40, 28, 20, 12, 12, 0])
         self.assertEqual(len(logo_text(12)), 6)
 
-    def test_phones_get_a_big_logo_on_top_in_setup(self):
-        """A phone-width terminal (Termux is about 50 columns) gets her logo stacked on top, as wide as fits up to 40
-        columns, even with the keyboard open (few rows); not a small smudge squeezed beside the words."""
+    def card(self, cols, lines, what="setup"):
         from rich.console import Console
         from ara_code.ui import TerminalUI
+        ui = TerminalUI(interactive=False)
+        ui.console = Console(file=io.StringIO(), width=cols, color_system="truecolor", force_terminal=True)
+        with mock.patch("os.get_terminal_size", lambda *a: os.terminal_size((cols, lines))):
+            if what == "setup":
+                ui.setup_card("Hi, I'm Aradhya", ["a", "b"])
+            else:
+                ui.banner("/tmp", "gemini", "default", "0.5.4")
+        import re
+        return re.sub(r"\x1b\[[0-9;]*m", "", ui.console.file.getvalue())
+
+    def test_her_name_where_there_is_no_picture(self):
+        """Termux, the Windows console and the rest: her name in letters made for the grid, the biggest that fits,
+        never her picture squeezed into blocks."""
+        for cols, mark in [(120, "██╔══██╗██╔══██╗"), (70, "██╔══██╗██╔══██╗"), (50, "▄▀▀▀▄ █▀▀▀▄"),
+                           (40, "▄▀█ █▀█"), (34, "▄▀█ █▀█")]:
+            for what in ("setup", "welcome"):
+                out = self.card(cols, 40, what)
+                self.assertIn(mark, out, (cols, what))
+                self.assertIn("code", out)
+                self.assertNotIn("▟", out)  # no block portrait
+                self.assertTrue(all(len(l) <= cols for l in out.splitlines()), (cols, what))
+        self.assertIn("Hi, I'm", self.card(20, 40))  # too narrow for any of them: just her words
+
+    def test_old_consoles_get_the_name_they_can_draw(self):
+        self.t._state["plain"] = True
+        out = self.card(120, 40)
+        self.assertIn("▄▀▀▀▄", out)
+        self.assertNotIn("╗", out)
+
+    def test_phones_get_a_big_logo_on_top_in_setup(self):
+        """With ARA_LOGO=portrait (her picture in blocks), a phone-width terminal (Termux is about 50 columns) gets
+        it stacked on top, as wide as fits up to 40 columns, even with the keyboard open (few rows)."""
+        from rich.console import Console
+        from ara_code.ui import TerminalUI
+        os.environ["ARA_LOGO"] = "portrait"
+        self.addCleanup(os.environ.pop, "ARA_LOGO", None)
         for (cols, lines), size in [((54, 46), 40), ((51, 25), 40), ((44, 25), 32), ((100, 40), 28)]:
             ui = TerminalUI(interactive=False)
             ui.console = Console(file=io.StringIO(), width=cols, color_system="truecolor", force_terminal=True)
@@ -232,7 +285,7 @@ class LogoTests(unittest.TestCase):
             with mock.patch("getpass.getuser", lambda l=login: l):
                 self.assertEqual(U.system_name(), expected, login)
 
-    def test_too_tall_for_the_screen_falls_back_to_blocks(self):
+    def test_too_tall_for_the_screen_shows_her_name(self):
         from rich.console import Console
         from ara_code.ui import TerminalUI
         ui = TerminalUI(interactive=False)
@@ -243,7 +296,8 @@ class LogoTests(unittest.TestCase):
             ui.setup_card("Hi", ["a", "b"])
         out = ui.console.file.getvalue()
         self.assertNotIn("\x1bP", out)        # no picture
-        self.assertIn("╭", out)               # her logo as text instead of a blank gap
+        import re
+        self.assertIn("█████╗", re.sub(r"\x1b\[[0-9;]*m", "", out))  # her name instead of a blank gap
         with mock.patch.object(self.li, "detect", lambda: "sixel"), \
                 mock.patch.object(self.li, "render", lambda k, c, r: "\x1bPq#0;2;0;0;0#0~\x1b\\"), \
                 mock.patch("os.get_terminal_size", lambda *a: os.terminal_size((100, 50))):

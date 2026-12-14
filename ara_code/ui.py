@@ -108,6 +108,29 @@ def logo_text(size, kind="blocks", colors="truecolor", tile=False):
     return out
 
 
+def name_logo(width, colors="truecolor", accent=GOLD, plain=False):
+    """Her name drawn in letters made for the character grid (wordmark.py): sharp in every terminal. Rows of Text,
+    all the same width, the last one ending in "code". [] if even the smallest doesn't fit."""
+    from . import wordmark
+    cells = wordmark.cells(width, plain=plain)
+    if not cells:
+        return []
+    out = []
+    for row in cells:
+        t = Text()
+        for ch, colour in row:
+            if colour and colors in ("truecolor", "256"):
+                t.append(ch, style=colour)
+            else:
+                t.append(ch, style=accent if ch != " " else "")
+        out.append(t)
+    w = len(cells[0])
+    code = Text(" " * (w - 4))
+    code.append("code", style=f"bold {wordmark.CODE_COLOUR}" if colors in ("truecolor", "256") else f"bold {accent}")
+    out.append(code)
+    return out
+
+
 def short_path(p):
     p = str(p)
     home = str(Path.home())
@@ -277,7 +300,70 @@ class TerminalUI:
         greet = (Text("Leo online. Orders?", style=f"bold {RED}") if self.persona == "leo"
                  else Text(f"Welcome back, {self.name}!", style="bold"))
         info = Text(f"{model} · {who}\n{short_path(cwd)}", style=MUTED, justify="center")
-        tall = self._rows()
+        style = self._logo_style()
+        if style in ("name", "off") or not self._banner_portrait(w, self._rows(), title, greet, info, recent):
+            self.console.print(self._banner_name(w, title, greet, info, recent, name=style != "off"))
+        if mode != "default":
+            self.console.print(Text(f"  ▸▸ {mode_label(mode)}", style=mode_color(mode)))
+        self.console.print()
+
+    def _banner_name(self, w, title, greet, info, recent, name=True):
+        """The welcome card with her name across the top, for terminals that can't show her picture."""
+        inner = w - 4
+        top = self._name_block(inner) if name else None
+        tips = self._tips(recent)
+        if w >= 84:
+            left = Table.grid()
+            left.add_column(width=max(28, min(40, inner // 2 - 6)))
+            left.add_row(greet)
+            left.add_row("")
+            info.justify = "left"
+            left.add_row(info)
+            grid = Table.grid(padding=(0, 2))
+            grid.add_column()
+            grid.add_column(width=1)
+            grid.add_column(ratio=1)
+            grid.add_row(left, Text("\n".join(["│"] * len(tips)), style=FAINT), Group(*tips))
+            body = Group(top, Text(""), grid) if top else grid
+        else:
+            info.justify = "center"
+            low = Table.grid()
+            low.add_column(justify="center", width=max(20, inner))
+            low.add_row(greet)
+            low.add_row("")
+            low.add_row(info)
+            body = Group(top, Text(""), low) if top else low
+        return Panel(body, title=title, title_align="left", border_style=self.accent, box=box.ROUNDED, padding=(1, 1))
+
+    def _name_block(self, width):
+        """Her name, centred in `width` columns (None if the terminal is too narrow for it)."""
+        from . import termcaps
+        colors = self.console.color_system if self.console.color_system in ("truecolor", "256") else "plain"
+        rows = name_logo(width, colors, self.accent, plain=termcaps.plain_symbols())
+        if not rows:
+            return None
+        left = " " * max(0, (width - max(r.cell_len for r in rows)) // 2)  # centred as one block, not row by row
+        return Group(*[Text(left) + row for row in rows])
+
+    def _logo_style(self):
+        """picture: her real picture (kitty, iTerm or sixel terminals). portrait: her picture in coloured blocks, only
+        when asked for (ARA_LOGO=portrait). name: her name in letters made for the grid, sharp everywhere else."""
+        from . import logo_img
+        self._more_colours()
+        rich_color = self.console.color_system in ("truecolor", "256")
+        kind = logo_img.detect()
+        if kind == "off":
+            return "off"
+        if not rich_color:
+            return "name"
+        if logo_img.text_style() == "portrait":
+            return "portrait"
+        if kind in ("kitty", "iterm", "sixel"):
+            return "picture"
+        return "name"
+
+    def _banner_portrait(self, w, tall, title, greet, info, recent):
+        """The welcome card with her picture beside the words. False if the picture can't go in (then her name)."""
         if w >= 120 and tall >= 34:
             size, two = 32, True
         elif w >= 108 and tall >= 30:
@@ -318,10 +404,7 @@ class TerminalUI:
             body.add_row("")
             body.add_row(info)
         panel = Panel(body, title=title, title_align="left", border_style=self.accent, box=box.ROUNDED, padding=(1, 1))
-        self._print_with_logo(panel, art, image)
-        if mode != "default":
-            self.console.print(Text(f"  ▸▸ {mode_label(mode)}", style=mode_color(mode)))
-        self.console.print()
+        return self._print_with_logo(panel, art, image)
 
     @staticmethod
     def _rows():
@@ -354,52 +437,48 @@ class TerminalUI:
         return logo_text(size, logo_img.text_kind(), colors, tile)
 
     def _logo(self, size):
-        """Her logo as rows of text, plus the picture escape code to draw over them (or "")."""
+        """Her picture: rows of blank cells that keep its place, plus the escape code that draws it there. Or her
+        picture in coloured blocks when asked for (ARA_LOGO=portrait). ([], "") when neither: then her name."""
         self._more_colours()
-        rich_color = self.console.color_system in ("truecolor", "256")
-        if not rich_color:  # 16-colour or no-colour terminal: the picture would be mush, use a wordmark
-            size = 0
         size = logo_size(size)
-        from . import logo_img
-        kind = logo_img.detect() if rich_color else "blocks"
-        image = logo_img.render(kind, size, size // 2) if size and kind not in ("blocks", "off") else ""
-        if image:  # reserve the spot (blank braille cells), the real picture is drawn over it after printing
-            return [Text(HOLD * size) for _ in range(size // 2)], image
-        if kind == "off":
+        if not size or self.console.color_system not in ("truecolor", "256"):
             return [], ""
-        return (self._logo_text(size) if size else [Text("✦  A R A D H Y A  ✦", style=f"bold {self.accent}")]), ""
+        from . import logo_img
+        kind = logo_img.detect()
+        if kind in ("kitty", "iterm", "sixel"):
+            image = logo_img.render(kind, size, size // 2)
+            return ([Text(HOLD * size) for _ in range(size // 2)], image) if image else ([], "")
+        if logo_img.text_style() == "portrait":
+            return self._logo_text(size), ""
+        return [], ""
 
     def _print_with_logo(self, panel, art, image):
-        if image:
-            try:
-                rows = os.get_terminal_size().lines
-                height = len(self.console.render_lines(panel, self.console.options, pad=False))
-            except (OSError, ValueError):
-                rows, height = 0, 0
-            if not rows or height >= rows - 1:  # it would scroll off the top before she's drawn: use block art
-                for t, row in zip(art, self._logo_text(len(art) * 2)):
-                    t.plain = ""
-                    t.append_text(row)
-                image = ""
+        """Print a card with her picture in it. False, with nothing printed, if it can't go in (no picture, not
+        enough rows on screen, or its place couldn't be found); the caller then shows her name instead."""
         self.picture = ""
-        if image:
-            spot = self._find_spot(panel)
-            if not spot:  # couldn't find where she goes: block art rather than a blank gap
-                for t, row in zip(art, self._logo_text(len(art) * 2)):
-                    t.plain = ""
-                    t.append_text(row)
-                self.console.print(panel)
-                return
-            for t in art:  # print plain spaces: marker glyphs would show through her transparent parts
-                t.plain = " " * len(t.plain)
+        if not art:
+            return False
+        if not image:  # her picture in blocks (ARA_LOGO=portrait)
             self.console.print(panel)
-            self.picture = "yes"
-            if spot:
-                up, col = spot
-                self.console.file.write(f"\x1b7\x1b[{up}A\x1b[{col + 1}G{image}\x1b8")
-                self.console.file.flush()
-        else:
-            self.console.print(panel)
+            return True
+        try:
+            rows = os.get_terminal_size().lines
+            height = len(self.console.render_lines(panel, self.console.options, pad=False))
+        except (OSError, ValueError):
+            rows, height = 0, 0
+        if not rows or height >= rows - 1:  # it would scroll off the top before she's drawn
+            return False
+        spot = self._find_spot(panel)
+        if not spot:
+            return False
+        for t in art:  # print plain spaces: marker glyphs would show through her transparent parts
+            t.plain = " " * len(t.plain)
+        self.console.print(panel)
+        self.picture = "yes"
+        up, col = spot
+        self.console.file.write(f"\x1b7\x1b[{up}A\x1b[{col + 1}G{image}\x1b8")
+        self.console.file.flush()
+        return True
 
     def show_picture(self, size=12):
         """Draw just her picture, indented, for the 'can you see me?' check. True if a picture was drawn."""
@@ -414,12 +493,21 @@ class TerminalUI:
         return bool(self.picture)
 
     def setup_card(self, heading, lines, title="setup"):
-        """The card at the top of setup: her logo and a few lines from her. Side by side on wide terminals;
-        on narrow ones (phones) the logo goes on top, big enough to read, with her words underneath."""
+        """The card at the top of setup: her logo and a few lines from her. Her picture beside the words on wide
+        terminals that can draw pictures, on top of them on narrow ones; elsewhere her name across the top."""
         w, tall = self.console.width, self._rows()
         head = Text.assemble((" ✦ ", self.accent), ("Aradhya Code", f"bold {self.accent}"), (f" · {title} ", MUTED))
         words = [Text(heading, style="bold"), Text("")] + [Text(l, style=MUTED) if isinstance(l, str) else l
                                                            for l in lines]
+        style = self._logo_style()
+        if style in ("picture", "portrait") and self._setup_portrait(w, tall, head, words):
+            return
+        top = self._name_block(w - 6) if style != "off" else None
+        body = Group(top, Text(""), *words) if top else Group(*words)
+        self.console.print(Panel(body, title=head, title_align="left", border_style=self.accent, box=box.ROUNDED,
+                                 padding=(1, 2)))
+
+    def _setup_portrait(self, w, tall, head, words):
         side = w >= 84
         if side:
             size = 32 if w >= 110 and tall >= 34 else 28 if tall >= 30 else 24
@@ -427,11 +515,9 @@ class TerminalUI:
             # By width only: on a phone the keyboard is often open when setup starts, and a logo sized to those
             # few rows comes out too small to read. The card scrolls up as setup goes on anyway.
             size = logo_size(min(40, w - 10)) if w >= 30 else 0
-        if not size:
-            self.console.print(Panel(Group(*words), title=head, title_align="left", border_style=self.accent,
-                                     box=box.ROUNDED, padding=(1, 2)))
-            return
         art, image = self._logo(size)
+        if not art:
+            return False
         if side:
             grid = Table.grid(padding=(0, 3))
             grid.add_column(width=size)
@@ -447,7 +533,7 @@ class TerminalUI:
             body = Group(logo, Text(""), *words)
         panel = Panel(body, title=head, title_align="left", border_style=self.accent, box=box.ROUNDED,
                       padding=(1, 2))
-        self._print_with_logo(panel, art, image)
+        return self._print_with_logo(panel, art, image)
 
     def _find_spot(self, panel):
         """Where the reserved cells are: (lines up from the end of the card, column)."""

@@ -3,9 +3,11 @@
 Protocols:  kitty (Kitty, Ghostty, and any terminal that answers kitty's picture question) · iterm (iTerm2, WezTerm,
 found by name even over SSH) · sixel (any terminal that says it supports it: Windows Terminal 1.22+, VS Code with
 images on, foot, mlterm, xterm -ti vt340, Konsole, mintty…).
-Text: "sextants" in terminals known to draw 🬀…🬻 (kitty, Ghostty, foot, WezTerm), "halves" for old console fonts,
-"blocks" everywhere else.
-Override with ARA_LOGO=kitty|iterm|sixel|blocks|sextants|halves|off; setup also asks once whether the picture showed up.
+Everywhere else her name is drawn in letters made for the character grid (wordmark.py), which stay sharp; her
+picture squeezed into blocks per character came out blocky. That block portrait is still there with ARA_LOGO=portrait
+("sextants" in terminals known to draw 🬀…🬻, "halves" for old console fonts, "blocks" everywhere else).
+Override with ARA_LOGO=kitty|iterm|sixel|name|portrait|blocks|sextants|halves|off; setup also asks once whether the
+picture showed up.
 On a light background she sits on her dark tile, like the logo (ARA_BACKGROUND=light|dark overrides).
 """
 import base64
@@ -17,19 +19,29 @@ from pathlib import Path
 LOGO_PNG = Path(__file__).parent / "assets" / "logo.png"
 TILE_PNG = Path(__file__).parent / "assets" / "logo_tile.png"
 TEXT_KINDS = ("blocks", "sextants", "halves")
+PORTRAIT = TEXT_KINDS + ("portrait",)
+NAME = ("name", "text", "wordmark")
 SEXTANT_TERMS = ("kitty", "ghostty", "foot", "wezterm")
 
 
 def preference():
-    """ARA_LOGO, else what setup saved after asking whether the picture showed up ('picture' / 'blocks' / 'off')."""
+    """ARA_LOGO, else 'name' if setup asked "can you see me?" and the answer was no. (Answers saved before 0.5.4,
+    under "logo", are asked again: pictures work in more terminals now.)"""
     forced = os.environ.get("ARA_LOGO", "").strip().lower()
-    if forced:
+    if forced and forced != "auto":
         return forced
+    if forced == "auto":
+        return ""
     try:
         from .engines import load_config
-        return (load_config().get("logo") or "").lower()
+        return "name" if str(load_config().get("picture") or "").lower() == "no" else ""
     except Exception:
         return ""
+
+
+def text_style():
+    """Without a picture: 'name' (her name, sharp) unless ARA_LOGO asks for her block portrait ('portrait')."""
+    return "portrait" if os.environ.get("ARA_LOGO", "").strip().lower() in PORTRAIT else "name"
 
 
 def detect():
@@ -38,10 +50,10 @@ def detect():
     Terminal, Termux, VS Code, foot, mlterm, xterm, Konsole…"""
     from . import termcaps
     pref = preference()
-    if pref in ("kitty", "iterm", "sixel", "blocks", "off", "probe") or pref in TEXT_KINDS:
-        return "blocks" if pref in TEXT_KINDS else pref
-    if pref == "text":
-        return "blocks"
+    if pref in ("kitty", "iterm", "sixel", "off", "probe"):
+        return pref
+    if pref in PORTRAIT or pref in NAME:
+        return "blocks"  # no picture
     if not (sys.stdout.isatty() and sys.stdin.isatty()) or termcaps.plain_symbols():
         return "blocks"
     env = os.environ
@@ -65,7 +77,7 @@ def detect():
 def text_kind():
     """Which characters to draw her with when there's no picture: sextants, blocks or halves."""
     from . import termcaps
-    pref = os.environ.get("ARA_LOGO", "").strip().lower()  # setup's saved "blocks" only means "no picture"
+    pref = os.environ.get("ARA_LOGO", "").strip().lower()
     if pref in TEXT_KINDS:
         return pref
     if termcaps.plain_symbols():
