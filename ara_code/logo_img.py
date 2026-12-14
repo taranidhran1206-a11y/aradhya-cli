@@ -71,6 +71,10 @@ def detect():
         return "iterm"
     if caps["sixel"] and cell_pixels():
         return "sixel"
+    if env.get("WT_SESSION") and not caps.get("answered") and not termcaps.in_multiplexer():
+        # Windows Terminal always answers; no answer means reading it failed here, not that it can't draw her.
+        # Every Windows Terminal since 1.22 (2024) draws sixel pictures, and setup asks "can you see me?" anyway.
+        return "sixel"
     return "blocks"
 
 

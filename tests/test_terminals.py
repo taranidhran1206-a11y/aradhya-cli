@@ -192,6 +192,11 @@ class LogoTests(unittest.TestCase):
         self.t._state["probe"] = {"sixel": True, "cell": None, "answered": True}
         self.assertEqual(self.detect({}), "blocks")  # can't size a sixel picture without the cell size
         self.assertEqual(self.detect({"WT_SESSION": "1"}), "sixel")  # Windows Terminal's default font
+        self.t._state["probe"] = {"sixel": False, "cell": None, "answered": False}
+        self.assertEqual(self.detect({"WT_SESSION": "1"}), "sixel")  # its answer got lost: it still draws her
+        self.assertEqual(self.detect({}), "blocks")
+        self.t._state["probe"] = {"sixel": False, "cell": None, "answered": True}
+        self.assertEqual(self.detect({"WT_SESSION": "1"}), "blocks")  # an old one that said it can't
         self.t._state["plain"] = True
         self.assertEqual(self.detect({"KITTY_WINDOW_ID": "1"}), "blocks")
 
