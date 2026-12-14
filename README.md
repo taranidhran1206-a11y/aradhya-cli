@@ -294,19 +294,23 @@ settings don't arrive), and shows her logo the best way it can:
 | Terminal | Logo |
 |---|---|
 | Kitty, Ghostty, WezTerm, iTerm2, Windows Terminal 1.22 or newer, foot, Konsole, mintty (Git Bash), xterm (sixel builds), VS Code with "Terminal › Integrated: Enable Images" on | Her real picture, also over SSH |
-| Everything else: Termux, Apple Terminal, Alacritty, older Windows Terminal, VS Code without images, mosh (Moshi, Blink and other phone apps), tmux | Her name, ARADHYA, in letters made for the character grid, gold on the left to blue on the right like her hair, with "code" under it. The biggest that fits: 57 columns wide on a computer, 41 on a phone, 27 on very narrow screens |
-| 16-colour terminals | Her name in one colour |
+| Everything else: Termux, Apple Terminal, Alacritty, older Windows Terminal, VS Code without images, mosh (Moshi, Blink and other phone apps), tmux | Her logo drawn in text: the same gold-to-blue frame, her outline traced sharply with block characters, and the logo's own seven colours, so her face, hair and flame stay clear |
+| 16-colour terminals | Her name |
 
-Before 0.5.4 those terminals got her picture traced in 2×2 blocks per character, which came out blocky however it was
-drawn: a 256-pixel picture squeezed into about 64×32 dots. Letters drawn for the grid stay sharp at every size. The
-block portrait is still there if you want it: `ARA_LOGO=portrait`.
+The text logo grows with your window (up to 32 columns wide when there's room; on a phone, setup puts it on top, 24
+to 28 columns wide) and uses the sharpest characters your terminal can draw: 2×3 "sextant" blocks in Kitty, Ghostty,
+foot and WezTerm, 2×2 quadrants everywhere else, and only half blocks for old console fonts like Consolas. On a light background she sits on her dark tile, like the
+logo.
 
 If your terminal has 24-bit colour, she notices and uses it even over SSH; with only 256 colours she picks the closest
 ones by how they look. If her colours still look off, add `COLORTERM=truecolor` to `~/.aradhya/.env`.
 
-The first time she draws a picture during setup, she asks whether you can see it. Say no and she shows her name in
-that terminal from then on, so you never get an empty box. If the window is too short for the picture, she shows her
-name for that time. `ara doctor` shows which one she's using and asks about the picture again.
+Windows Terminal is recognised however it was opened, including as administrator or as the default terminal for a
+PowerShell window (those don't set `WT_SESSION`), so it gets her picture and the fancy symbols. If it doesn't say how
+big its characters are, she sizes the picture from your display scaling.
+
+The first time she draws a picture during setup, she asks whether you can see it. Say no and she uses the text logo in
+that terminal from then on, so you never get an empty box. `ara doctor` shows which one she's using.
 
 ## Symbols and text
 
@@ -331,7 +335,7 @@ Setup saves her settings in `~/.aradhya/config.json` (brain, model, your name, h
 | `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `NOUS_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY`, `XAI_API_KEY`, `MISTRAL_API_KEY` | Keys, if you'd rather keep them in your environment |
 | `ARA_GOOGLE_CLIENT` | Path to a Google OAuth client file, instead of `ara login google --client` |
 | `ARA_NAME` | The name in the welcome message |
-| `ARA_LOGO` | Force the logo: `sixel`, `kitty` or `iterm` (her picture), `name`, `portrait` (her picture in blocks; `blocks`, `sextants` or `halves` pick the characters) or `off`; `auto` ignores what setup saved |
+| `ARA_LOGO` | Force the logo style: `sixel`, `kitty`, `iterm`, `blocks`, `sextants`, `halves` or `off`; `auto` ignores what setup saved |
 | `ARA_BACKGROUND` | `light` or `dark`, if she guesses your terminal's background wrong (light puts her on her dark tile) |
 | `ARA_ASCII` | `1` for plain symbols (for fonts without ✦ ⎿ ❯), `0` to always use the fancy ones |
 | `ARA_CELL_PX` | Your terminal's character size in pixels, e.g. `10x21`, if the logo picture comes out the wrong size |
@@ -356,7 +360,7 @@ Set `ARA_CELL_PX` to the character size in pixels: Windows Terminal at default s
 at 150% display scaling, try `15x31`.
 
 **A blank gap where the logo should be**: run `ara doctor`; it draws her picture and asks if you can see it. Or set
-`ARA_LOGO=name`.
+`ARA_LOGO=blocks`.
 
 **Garbled accents or symbols in a command's output**: run `ara doctor` and check the Text line says `utf-8`. On
 Windows she runs commands in Windows PowerShell with UTF-8 switched on; programs that ignore that still show their

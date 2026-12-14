@@ -673,10 +673,10 @@ def picture_check(ui, force=False, question="One last thing: can you see me just
     if not ui.show_picture(20):
         return
     r = pick([{"label": "Yes, I can see you"},
-              {"label": "No, just an empty space", "hint": "I'll show my name instead"}])
+              {"label": "No, just an empty space", "hint": "I'll draw myself with coloured blocks instead"}])
     if r == 1:
         engines.save_config(picture="no")
-        c.print(Text("  ✓ Got it. I'll show my name in this terminal from now on (ara doctor asks again).",
+        c.print(Text("  ✓ Got it. I'll use blocks in this terminal from now on (ara doctor asks again).",
                      style=GREEN))
     elif r == 0:
         engines.save_config(picture="yes")
@@ -990,9 +990,8 @@ def doctor(ui):
     from . import logo_img, termcaps
     kind = logo_img.detect() if sys.stdout.isatty() else "not a terminal"
     ui._more_colours()
-    text = "her name" if logo_img.text_style() == "name" else f"block portrait ({logo_img.text_kind()})"
     how = {"kitty": "picture (kitty)", "iterm": "picture (iTerm)", "sixel": "picture (sixel)",
-           "blocks": text, "off": "off"}.get(kind, kind)
+           "blocks": f"text ({logo_img.text_kind()})", "off": "off"}.get(kind, kind)
     cell = logo_img.cell_pixels() if kind == "sixel" else None
     name = termcaps.probe().get("name") if sys.stdout.isatty() else ""
     line(True, "Terminal", f"{c.width} columns · {c.color_system or 'no'} colour · logo: {how}"

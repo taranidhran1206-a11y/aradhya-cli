@@ -3,11 +3,9 @@
 Protocols:  kitty (Kitty, Ghostty, and any terminal that answers kitty's picture question) · iterm (iTerm2, WezTerm,
 found by name even over SSH) · sixel (any terminal that says it supports it: Windows Terminal 1.22+, VS Code with
 images on, foot, mlterm, xterm -ti vt340, Konsole, mintty…).
-Everywhere else her name is drawn in letters made for the character grid (wordmark.py), which stay sharp; her
-picture squeezed into blocks per character came out blocky. That block portrait is still there with ARA_LOGO=portrait
-("sextants" in terminals known to draw 🬀…🬻, "halves" for old console fonts, "blocks" everywhere else).
-Override with ARA_LOGO=kitty|iterm|sixel|name|portrait|blocks|sextants|halves|off; setup also asks once whether the
-picture showed up.
+Text: "sextants" in terminals known to draw 🬀…🬻 (kitty, Ghostty, foot, WezTerm), "halves" for old console fonts,
+"blocks" everywhere else.
+Override with ARA_LOGO=kitty|iterm|sixel|blocks|sextants|halves|off; setup also asks once whether the picture showed up.
 On a light background she sits on her dark tile, like the logo (ARA_BACKGROUND=light|dark overrides).
 """
 import base64
@@ -19,29 +17,22 @@ from pathlib import Path
 LOGO_PNG = Path(__file__).parent / "assets" / "logo.png"
 TILE_PNG = Path(__file__).parent / "assets" / "logo_tile.png"
 TEXT_KINDS = ("blocks", "sextants", "halves")
-PORTRAIT = TEXT_KINDS + ("portrait",)
-NAME = ("name", "text", "wordmark")
 SEXTANT_TERMS = ("kitty", "ghostty", "foot", "wezterm")
 
 
 def preference():
-    """ARA_LOGO, else 'name' if setup asked "can you see me?" and the answer was no. (Answers saved before 0.5.4,
-    under "logo", are asked again: pictures work in more terminals now.)"""
+    """ARA_LOGO, else 'blocks' if setup asked "can you see me?" and the answer was no. Answers saved before 0.5.5
+    (under "logo") are asked again once: until then Windows Terminal opened as administrator wasn't recognised."""
     forced = os.environ.get("ARA_LOGO", "").strip().lower()
-    if forced and forced != "auto":
-        return forced
     if forced == "auto":
         return ""
+    if forced:
+        return forced
     try:
         from .engines import load_config
-        return "name" if str(load_config().get("picture") or "").lower() == "no" else ""
+        return "blocks" if str(load_config().get("picture") or "").lower() == "no" else ""
     except Exception:
         return ""
-
-
-def text_style():
-    """Without a picture: 'name' (her name, sharp) unless ARA_LOGO asks for her block portrait ('portrait')."""
-    return "portrait" if os.environ.get("ARA_LOGO", "").strip().lower() in PORTRAIT else "name"
 
 
 def detect():
@@ -50,10 +41,10 @@ def detect():
     Terminal, Termux, VS Code, foot, mlterm, xterm, Konsole…"""
     from . import termcaps
     pref = preference()
-    if pref in ("kitty", "iterm", "sixel", "off", "probe"):
-        return pref
-    if pref in PORTRAIT or pref in NAME:
-        return "blocks"  # no picture
+    if pref in ("kitty", "iterm", "sixel", "blocks", "off", "probe") or pref in TEXT_KINDS:
+        return "blocks" if pref in TEXT_KINDS else pref
+    if pref == "text":
+        return "blocks"
     if not (sys.stdout.isatty() and sys.stdin.isatty()) or termcaps.plain_symbols():
         return "blocks"
     env = os.environ
@@ -71,9 +62,9 @@ def detect():
         return "iterm"
     if caps["sixel"] and cell_pixels():
         return "sixel"
-    if env.get("WT_SESSION") and not caps.get("answered") and not termcaps.in_multiplexer():
+    if not caps.get("answered") and (env.get("WT_SESSION") or termcaps.hosted_console()) and not termcaps.in_multiplexer():
         # Windows Terminal always answers; no answer means reading it failed here, not that it can't draw her.
-        # Every Windows Terminal since 1.22 (2024) draws sixel pictures, and setup asks "can you see me?" anyway.
+        # Every Windows Terminal since 1.22 draws sixel pictures, and setup asks "can you see me?" anyway.
         return "sixel"
     return "blocks"
 
@@ -81,7 +72,7 @@ def detect():
 def text_kind():
     """Which characters to draw her with when there's no picture: sextants, blocks or halves."""
     from . import termcaps
-    pref = os.environ.get("ARA_LOGO", "").strip().lower()
+    pref = os.environ.get("ARA_LOGO", "").strip().lower()  # setup's saved "blocks" only means "no picture"
     if pref in TEXT_KINDS:
         return pref
     if termcaps.plain_symbols():
@@ -121,7 +112,22 @@ def cell_pixels():
     cell = termcaps.probe()["cell"]
     if cell:
         return cell
-    return (10, 21) if os.environ.get("WT_SESSION") else None
+    if os.environ.get("WT_SESSION") or termcaps.hosted_console():
+        return windows_cell()
+    return None
+
+
+def windows_cell():
+    """Windows Terminal's default character size (Cascadia Mono 12pt is about 10×21 pixels), scaled by the display
+    scaling (125% → 12×26), for when it doesn't say."""
+    scale = 1.0
+    try:
+        import ctypes
+        scale = ctypes.windll.user32.GetDpiForSystem() / 96.0
+    except Exception:
+        pass
+    scale = min(3.0, max(1.0, scale))
+    return int(10 * scale), int(21 * scale)
 
 
 def _png_bytes():

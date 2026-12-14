@@ -65,6 +65,21 @@ def windows_terminal_app():
                 or env.get("ALACRITTY_WINDOW_ID") or env.get("WEZTERM_PANE"))
 
 
+def hosted_console():
+    """True when this Windows console is drawn by a terminal app (Windows Terminal, VS Code…) rather than the classic
+    console window. Windows Terminal started as administrator, or as the default terminal for a PowerShell window,
+    doesn't set WT_SESSION; but a console drawn by a terminal app has a hidden stand-in window (ConPTY), while the
+    classic console window is visible."""
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        hwnd = ctypes.windll.kernel32.GetConsoleWindow()
+        return bool(hwnd) and not ctypes.windll.user32.IsWindowVisible(hwnd)
+    except Exception:
+        return False
+
+
 def plain_symbols():
     """True when the console's font can't draw the fancy symbols."""
     if _state["plain"] is not None:
@@ -75,7 +90,7 @@ def plain_symbols():
     elif v in ("0", "false", "no", "off"):
         res = False
     elif os.name == "nt":
-        if windows_terminal_app():
+        if windows_terminal_app() or hosted_console():
             res = False
         else:  # the classic console window: depends on its font
             font = console_font().lower()
