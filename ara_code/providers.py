@@ -29,6 +29,34 @@ def _new_id():
     return "call_" + uuid.uuid4().hex[:10]
 
 
+def _enum_name(x):
+    """FinishReason.MAX_TOKENS / "MAX_TOKENS" / None -> "MAX_TOKENS" / ""."""
+    if x is None:
+        return ""
+    return str(getattr(x, "name", None) or x).split(".")[-1].upper()
+
+
+def _empty_why(finish, blocked, thought):
+    """Why a model finished without a single word of answer, in plain words."""
+    finish, blocked = _enum_name(finish), _enum_name(blocked)
+    if blocked and blocked not in ("BLOCKED_REASON_UNSPECIFIED",):
+        return f"Google blocked the question ({blocked})"
+    if finish == "MAX_TOKENS":
+        return "ran out of room while thinking (MAX_TOKENS)"
+    if finish in ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION", "IMAGE_SAFETY"):
+        return f"Google's filter stopped the answer ({finish})"
+    if thought:
+        return "thought about it but never answered" + (f" (finish: {finish})" if finish else "")
+    if finish and finish != "STOP":
+        return f"sent back no text (finish: {finish})"
+    return "sent back no text at all"
+
+
+def _gemini_thinking(effort):
+    """How hard Gemini thinks: "low" for quick checks; None leaves it to the model."""
+    return {"thinkingLevel": effort} if effort else None
+
+
 # ─────────────────────────── Gemini ───────────────────────────
 
 class GeminiProvider:
@@ -93,37 +121,54 @@ class GeminiProvider:
         flush()
         return out
 
-    def stream(self, history, system, tools, temperature=0.4):
+    def stream(self, history, system, tools, temperature=0.4, effort=None):
         if self._client is None:
-            yield from self._stream_rest(history, system, tools, temperature)
+            yield from self._stream_rest(history, system, tools, temperature, effort)
             return
         from google.genai import types
         decls = [types.FunctionDeclaration(name=t["name"], description=t["description"],
                                            parameters_json_schema=t["parameters"]) for t in tools]
-        config = types.GenerateContentConfig(
-            system_instruction=system,
-            tools=[types.Tool(function_declarations=decls)] if decls else None,
-            automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
-            temperature=temperature,
-        )
+
+        def make_config(think):
+            cfg = dict(system_instruction=system,
+                       tools=[types.Tool(function_declarations=decls)] if decls else None,
+                       automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+                       temperature=temperature)
+            if think:
+                try:
+                    cfg["thinking_config"] = types.ThinkingConfig(thinking_level=think["thinkingLevel"])
+                except Exception:  # an older google-genai without thinking levels: let the model decide
+                    pass
+            return types.GenerateContentConfig(**cfg)
+
         contents = self._contents(history)
+        requested = self.model
         order = [self.model] + [m for m in GEMINI_FALLBACKS if m != self.model]
-        errors = []
+        errors, empty = [], []
+        no_think = set()  # models that refused the thinking setting
         for attempt in range(self.attempts):
             busy = []
             for model in order:
-                started = False
+                started, finish, blocked, thought = False, None, None, False
+                think = None if model in no_think else _gemini_thinking(effort)
                 try:
                     for chunk in self._client.models.generate_content_stream(
-                            model=model, contents=contents, config=config):
+                            model=model, contents=contents, config=make_config(think)):
                         if chunk.usage_metadata and chunk.usage_metadata.prompt_token_count:
                             u = chunk.usage_metadata
                             yield ("usage", (u.prompt_token_count or 0, u.candidates_token_count or 0))
+                        pf = getattr(chunk, "prompt_feedback", None)
+                        if pf is not None and getattr(pf, "block_reason", None):
+                            blocked = pf.block_reason
                         if not chunk.candidates:
                             continue
-                        content = chunk.candidates[0].content
+                        cand = chunk.candidates[0]
+                        if getattr(cand, "finish_reason", None):
+                            finish = cand.finish_reason
+                        content = cand.content
                         for part in (content.parts if content and content.parts else []):
                             if part.thought:
+                                thought = True
                                 continue
                             if part.function_call:
                                 started = True
@@ -134,14 +179,26 @@ class GeminiProvider:
                             elif part.text:
                                 started = True
                                 yield ("text", part.text)
+                    if not started:  # finished without a word: say why, and let the next model answer
+                        errors.append(f"{model}: {_empty_why(finish, blocked, thought)}")
+                        empty.append(model)
+                        continue
+                    if model != requested and errors:
+                        yield ("notice", f"{errors[0]}; {model} answered instead.")
                     self.model = model  # stick with the one that works
                     return
                 except Exception as e:  # noqa: BLE001 - try the next model
                     if started:
                         raise ProviderError(f"{model} stopped mid-answer: {e}")
                     msg = str(e)
+                    if think and "thinking" in msg.lower() and ("INVALID_ARGUMENT" in msg or "400" in msg):
+                        no_think.add(model)  # this model won't take the thinking setting: once more without it
+                        busy.append(model)
+                        continue
                     errors.append(f"{model}: {msg[:200]}")
-                    if "INVALID_ARGUMENT" in msg or "API key" in msg or "PERMISSION_DENIED" in msg:
+                    if "API key" in msg or "PERMISSION_DENIED" in msg:
+                        raise ProviderError("Gemini refused the request.\n" + errors[-1])
+                    if "INVALID_ARGUMENT" in msg and "model" not in msg.lower():
                         raise ProviderError("Gemini refused the request.\n" + errors[-1])
                     if any(code in msg for code in ("429", "503", "500", "UNAVAILABLE", "RESOURCE_EXHAUSTED",
                                                      "DEADLINE", "timed out", "Connection")):
@@ -149,9 +206,9 @@ class GeminiProvider:
             if not busy:
                 break
             order = busy
-            time.sleep(4 * (attempt + 1))
-        raise ProviderError("Gemini didn't answer (busy or out of quota). Try again in a minute, or /model another.\n"
-                            + "\n".join(errors[-4:]))
+            if any(m not in no_think for m in busy):
+                time.sleep(4 * (attempt + 1))
+        raise ProviderError(_gemini_gave_up(errors, empty))
 
 
     # ── same thing over plain HTTPS (no SDK) ──
@@ -186,22 +243,28 @@ class GeminiProvider:
             out.append({"role": "user", "parts": pending})
         return out
 
-    def _stream_rest(self, history, system, tools, temperature):
+    def _stream_rest(self, history, system, tools, temperature, effort=None):
         body = {"systemInstruction": {"parts": [{"text": system}]}, "contents": self._rest_contents(history),
                 "generationConfig": {"temperature": temperature}}
         if tools:
             body["tools"] = [{"functionDeclarations": [
                 {"name": t["name"], "description": t["description"], "parametersJsonSchema": t["parameters"]}
                 for t in tools]}]
-        data = json.dumps(body).encode()
+        requested = self.model
         order = [self.model] + [m for m in GEMINI_FALLBACKS if m != self.model]
-        errors = []
+        errors, empty = [], []
+        no_think = set()
         for attempt in range(self.attempts):
             busy = []
             for model in order:
+                think = None if model in no_think else _gemini_thinking(effort)
+                gen = dict(body["generationConfig"])
+                if think:
+                    gen["thinkingConfig"] = think
+                data = json.dumps(dict(body, generationConfig=gen)).encode()
                 url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse"
                 req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", **self._headers()})
-                started = False
+                started, finish, blocked, thought = False, None, None, False
                 try:
                     with urllib.request.urlopen(req, timeout=120) as resp:
                         for raw in resp:
@@ -212,9 +275,12 @@ class GeminiProvider:
                             u = chunk.get("usageMetadata") or {}
                             if u.get("promptTokenCount"):
                                 yield ("usage", (u.get("promptTokenCount", 0), u.get("candidatesTokenCount", 0)))
+                            blocked = (chunk.get("promptFeedback") or {}).get("blockReason") or blocked
                             for cand in chunk.get("candidates", [])[:1]:
+                                finish = cand.get("finishReason") or finish
                                 for part in (cand.get("content") or {}).get("parts", []):
                                     if part.get("thought"):
+                                        thought = True
                                         continue
                                     if "functionCall" in part:
                                         started = True
@@ -225,11 +291,24 @@ class GeminiProvider:
                                     elif part.get("text"):
                                         started = True
                                         yield ("text", part["text"])
+                    if not started:  # finished without a word: say why, and let the next model answer
+                        errors.append(f"{model}: {_empty_why(finish, blocked, thought)}")
+                        empty.append(model)
+                        continue
+                    if model != requested and errors:
+                        yield ("notice", f"{errors[0]}; {model} answered instead.")
                     self.model = model
                     return
                 except urllib.error.HTTPError as e:
-                    msg = f"{e.code} {e.read().decode('utf-8', 'replace')[:200]}"
+                    text = e.read().decode('utf-8', 'replace')
+                    if think and e.code == 400 and "thinking" in text.lower():
+                        no_think.add(model)  # this model won't take the thinking setting: once more without it
+                        busy.append(model)
+                        continue
+                    msg = f"{e.code} {text[:200]}"
                     errors.append(f"{model}: {msg}")
+                    if e.code == 404:
+                        continue  # no such model on this key: the next one
                     if e.code in (400, 401, 403):
                         hint = ("\nYour Google account may not be allowed to use this sign-in yet, or the sign-in expired. "
                                 "Run: ara login google") if "oauth" in self.cred and e.code in (401, 403) else ""
@@ -244,9 +323,17 @@ class GeminiProvider:
             if not busy:
                 break
             order = busy
-            time.sleep(4 * (attempt + 1))
-        raise ProviderError("Gemini didn't answer (busy or out of quota). Try again in a minute, or /model another.\n"
-                            + "\n".join(errors[-4:]))
+            if any(m not in no_think for m in busy):
+                time.sleep(4 * (attempt + 1))
+        raise ProviderError(_gemini_gave_up(errors, empty))
+
+
+def _gemini_gave_up(errors, empty):
+    if empty and len(empty) * 2 >= len(errors):
+        head = "Gemini's models finished without an answer. What each one said:"
+    else:
+        head = "Gemini didn't answer (busy or out of quota). Try again in a minute, or /model another."
+    return head + "\n" + "\n".join(errors[-5:])
 
 
 # ─────────────────── OpenAI-compatible (Hermes, OpenRouter, Ollama, LM Studio…) ───────────────────
@@ -276,11 +363,13 @@ class OpenAIProvider:
                 msgs.append({"role": "tool", "tool_call_id": m["id"], "content": m["result"]})
         return msgs
 
-    def stream(self, history, system, tools, temperature=0.4):
+    def stream(self, history, system, tools, temperature=0.4, effort=None):
         body = {
             "model": self.model, "stream": True, "temperature": temperature,
             "messages": self._messages(history, system),
         }
+        if "integrate.api.nvidia.com" in self.base:  # Nemotron thinks out loud unless told not to
+            body["chat_template_kwargs"] = {"enable_thinking": False}
         if tools:
             body["tools"] = [{"type": "function", "function": t} for t in tools]
         if "anthropic.com" in self.base:  # Anthropic wants a reply length
@@ -389,7 +478,7 @@ class Failover:
         else:
             setattr(self.current, attr, value)
 
-    def stream(self, history, system, tools, temperature=0.4):
+    def stream(self, history, system, tools, temperature=0.4, effort=None):
         from . import engines
         backups = engines.backup_chain(self.current.name, self.current.model)
         if hasattr(self.current, "attempts"):
@@ -406,7 +495,8 @@ class Failover:
                 prov.attempts = 1 if i < len(candidates) - 1 else 3
             started = False
             try:
-                for ev in prov.stream(history, system, tools, temperature):
+                for ev in (prov.stream(history, system, tools, temperature, effort=effort) if effort
+                           else prov.stream(history, system, tools, temperature)):
                     if not started:
                         started = True
                         if i:
@@ -439,7 +529,7 @@ class ScriptedProvider:
         self.turns = list(turns)
         self.seen = []
 
-    def stream(self, history, system, tools, temperature=0.4):
+    def stream(self, history, system, tools, temperature=0.4, effort=None):
         self.seen.append(json.loads(json.dumps(history)))
         if not self.turns:
             yield ("text", "(no more scripted turns)")

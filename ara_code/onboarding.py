@@ -322,7 +322,7 @@ class Wizard:
         v = ask("", default=self.name or "")
         if v is BACK:
             return BACK
-        self.name = v or self.name or "friend"
+        self.name = clean_name(v) or self.name or "friend"
         self.ui.name = self.name
         self.done_line("You", self.name)
 
@@ -568,7 +568,7 @@ class Wizard:
             try:
                 for kind, val in prov.stream([{"role": "user", "text": "Say hi to me in under eight words."}],
                                              f"You are Aradhya, a warm coding assistant. The user is {self.name}.",
-                                             [], temperature=0.7):
+                                             [], temperature=0.7, effort="low"):  # a quick hello, no long thinking
                     if kind == "text":
                         reply.append(val)
                     if time.time() - t0 > 60:
@@ -576,21 +576,28 @@ class Wizard:
             except Exception as ex:  # noqa: BLE001
                 err = ex
         if err is None and "".join(reply).strip():
+            asked = self.model
             self.model = getattr(prov, "model", self.model)
             said = " ".join("".join(reply).split())[:70]
             self.done_line("Check", f"“{said}”", style=f"italic {GOLD}")
             self.c.print(Text(f"             answered in {time.time() - t0:.1f}s", style=FAINT))
+            if self.model != asked:
+                self.c.print(Text(f"             {asked} didn't answer, so I'll use {self.model}", style=FAINT))
             return None
-        self.warn("She couldn't answer: " + (str(err) if err else "the reply came back empty").splitlines()[0][:200])
-        r = pick([{"label": "Try again"}, {"label": "Pick another model"}, {"label": "Pick another brain"},
-                  {"label": "Skip the check", "hint": "save it anyway"}])
-        if r is BACK or r == 1:
+        msg = str(err) if err else "the reply came back empty"
+        lines = msg.splitlines()
+        self.warn("She couldn't answer: " + lines[0][:200])
+        for extra in lines[1:6]:  # what each model said, so the reason is on screen
+            self.c.print(Text("   " + extra[:200], style=FAINT))
+        items = [{"label": "Try again", "go": "Check"}, {"label": "Pick another model", "go": "Model"},
+                 {"label": "Pick another brain", "go": "Brain"},
+                 {"label": "Skip the check", "hint": "save it anyway", "go": None}]
+        if "no credits" in msg:  # trying again or another model can't help
+            items = [items[2], items[1], items[3]]
+        r = pick(items)
+        if r is BACK:
             return "Model"
-        if r == 0:
-            return "Check"
-        if r == 2:
-            return "Brain"
-        return None
+        return items[r]["go"]
 
     def step_careful(self):
         self.question("How careful should I be?", "Shift+Tab changes this inside a session.")
@@ -601,6 +608,13 @@ class Wizard:
             return BACK
         self.mode = MODE_CHOICES[r][0]
         self.done_line("Careful", MODE_CHOICES[r][1].lower() + " · " + MODE_CHOICES[r][2])
+
+
+def clean_name(v):
+    """What he typed as his name, without stray symbols from the keyboard ("Tarani\\" -> "Tarani")."""
+    import re
+    v = re.sub(r"[\\/|`\"<>{}\[\]^~*_=+#@$%&;:]+", " ", str(v or ""))
+    return " ".join(v.split())[:40]
 
 
 def _is_auth_error(ex):
