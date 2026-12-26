@@ -3,7 +3,7 @@
 <h1 align="center">Aradhya Code</h1>
 
 <p align="center"><b>Aradhya, a coding agent in your terminal.</b><br>
-<a href="https://taranidhran1206-a11y.github.io/aradhya-cli/">Website</a> · <a href="#install">Install</a> · <a href="#commands">Commands</a></p>
+<a href="https://aradhyacode.vercel.app">Website</a> · <a href="#install">Install</a> · <a href="#commands">Commands</a></p>
 
 
 Aradhya as a coding agent in your terminal. You tell her what you want in plain words. She reads your project, edits files (showing you the change first), runs commands and tests, keeps a to-do list while she works, and remembers each project's notes. It works on Windows, Linux, macOS, your EC2 server and Termux on Android.
@@ -369,3 +369,11 @@ own code page.
 **On Termux, the install fails while building `pydantic-core`**: you installed with `[full]`. Use the one-line installer, which leaves it out on Termux.
 
 **`ara` isn't found right after installing**: open a new terminal so the updated PATH applies.
+
+## The Aradhya family
+
+Aradhya Code is one of three projects that share her name and face:
+
+- **Aradhya**, the personal assistant she started as: Telegram, WhatsApp, reminders, and the Nixi phone app. Private for now.
+- **Aradhya Code**, this one: a coding agent in your terminal. Available now.
+- **[Aradhya Health](https://github.com/taranidhran1206-a11y/aradhya_Health)**: help understanding your health records without giving them away. **Still early in development, not ready for real patients or production use yet.**

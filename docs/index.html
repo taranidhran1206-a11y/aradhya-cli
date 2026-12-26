@@ -160,13 +160,27 @@
   .cards { display: grid; grid-template-columns: 1fr; gap: 26px; }
   .cards .snip { margin-top: 12px; font-size: 11.5px; }
 
+
+  /* the family */
+  .family { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }
+  .member { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 24px; display: flex; flex-direction: column; gap: 12px; }
+  .member.here { border-color: rgba(232, 181, 91, 0.55); }
+  .member .head { display: flex; align-items: center; gap: 14px; }
+  .member img { width: 52px; height: 52px; border-radius: 12px; flex: none; }
+  .member h3 { font: 400 22px/1.2 var(--serif); margin: 0; color: var(--ivory); }
+  .member p { margin: 0; color: #C9CCDB; font-size: 14px; }
+  .member .state { align-self: flex-start; font-size: 12px; border-radius: 999px; padding: 3px 11px; border: 1px solid var(--line); color: var(--mist); }
+  .member .state.ready { color: #B6EEC4; border-color: #2E6B45; }
+  .member .state.early { color: #F2C18D; border-color: #8A5A2B; }
+  .member a.more-link { margin-top: auto; font-size: 13.5px; }
+
   footer { border-top: 1px solid var(--line); padding: 40px 0 56px; color: var(--mist); font-size: 13px; display: flex; justify-content: space-between; gap: 20px; flex-wrap: wrap; }
   footer .who { display: flex; align-items: center; gap: 10px; }
   footer img { width: 22px; height: 22px; }
 
   @media (max-width: 960px) {
     .hero { grid-template-columns: 1fr; gap: 48px; padding-top: 24px; }
-    .flow, .keys, .where, .split, .split.flip { grid-template-columns: 1fr; }
+    .flow, .keys, .where, .split, .split.flip, .family { grid-template-columns: 1fr; }
     .sticky { position: static; }
     .flow { gap: 36px; }
     .screen { height: 470px; }
@@ -193,6 +207,7 @@
       <a href="#learns">She learns</a>
       <a href="#keys">Commands</a>
       <a href="#where">Where it runs</a>
+      <a href="#family">The family</a>
       <a class="gh" href="https://github.com/taranidhran1206-a11y/aradhya-cli">GitHub</a>
     </nav>
   </header>
@@ -288,7 +303,7 @@
           <div class="term"><div class="term-in">
             <div class="term-top"><i></i><i></i><i></i><span>/skills · /memory</span></div>
             <img src="assets/shots/learning.webp" width="1280" height="757" loading="lazy"
-                 alt="Her skills (code-review, commit-message, fix-failing-test, skill-authoring) and what she remembers: that Tarani likes short explanations and pytest over unittest, and how the calc project runs its tests.">
+                 alt="Her skills (code-review, commit-message, fix-failing-test, skill-authoring) and what she remembers: that Jordan likes short explanations and pytest over unittest, and how the calc project runs its tests.">
           </div></div>
         </figure>
       </div>
@@ -349,7 +364,30 @@
             </div></div>
           </figure>
           <p style="margin-top:22px">Run the install command again to update. To remove her, run it with <code>ARA_UNINSTALL=1</code>; your sessions, settings and sign-ins stay in <code>~/.aradhya</code> until you delete that folder.</p>
-          <p><a href="https://github.com/taranidhran1206-a11y/aradhya-cli#readme">Read the full guide</a></p>
+        </div>
+      </div>
+    </section>
+
+    <section id="family">
+      <h2>The Aradhya family</h2>
+      <p class="intro">Aradhya Code is one of three. They share her name, her face and the same idea: help that shows you what it's doing.</p>
+      <div class="family">
+        <div class="member">
+          <div class="head"><img src="assets/logo.png" alt=""><h3>Aradhya</h3></div>
+          <span class="state">Private for now</span>
+          <p>The personal assistant she started as. She chats on Telegram and WhatsApp, sends reminders and wake-ups, reads photos and voice notes, and lives on the phone as Nixi.</p>
+        </div>
+        <div class="member here">
+          <div class="head"><img src="assets/logo.png" alt=""><h3>Aradhya Code</h3></div>
+          <span class="state ready">Available now</span>
+          <p>The one on this page: a coding agent in your terminal on Windows, macOS, Linux and Termux. Free to install.</p>
+          <a class="more-link" href="#install">Install her</a>
+        </div>
+        <div class="member">
+          <div class="head"><img src="assets/health-logo.png" alt=""><h3>Aradhya Health</h3></div>
+          <span class="state early">Still early in development</span>
+          <p>Help understanding your health records without giving them away: she removes what's personal first, then explains reports and tracks results over time. It is not ready for real patients or production use yet.</p>
+          <a class="more-link" href="https://github.com/taranidhran1206-a11y/aradhya_Health">Follow along on GitHub</a>
         </div>
       </div>
     </section>
@@ -357,7 +395,6 @@
 
   <footer>
     <span class="who"><img src="assets/logo.png" alt=""> Aradhya Code, made by Tarani</span>
-    <span><a href="https://github.com/taranidhran1206-a11y/aradhya-cli">Source on GitHub</a></span>
   </footer>
 </div>
 
@@ -406,7 +443,7 @@
   // The recorded session: plays once on load (or appears finished if motion is reduced).
   const screen = document.getElementById("screen");
   const S = [
-    [`<div class="welcome"><img src="assets/logo.png" alt=""><div><b>Welcome back, Tarani!</b><br><span class="m">gemini-flash-latest · Aradhya</span><br><span class="m">~/projects/calc</span></div></div>`, 0],
+    [`<div class="welcome"><img src="assets/logo.png" alt=""><div><b>Welcome back, Jordan!</b><br><span class="m">gemini-flash-latest · Aradhya</span><br><span class="m">~/projects/calc</span></div></div>`, 0],
     [`<span class="you">&gt; `, 600, "the add test is failing, fix it"],
     [``, 300],
     [`<span class="w">●</span> On it da. Let me see where <span class="b">add</span> lives.`, 900],
