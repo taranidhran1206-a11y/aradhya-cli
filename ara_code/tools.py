@@ -562,8 +562,16 @@ def command_prefix(cmd):
     return words[0]
 
 
+# Redirections that write nothing: errors into the output, or output thrown away.
+HARMLESS_REDIRECT = re.compile(r"\s(?:[12]?>&[12]|&>\s*/dev/null|[12]?>\s*/dev/null)(?=\s|$|[;&|])")
+VERSION_FLAGS = {"--version", "-V", "version"}
+SHORT_VERSION = {"node", "npm", "npx", "pnpm", "yarn", "deno", "bun", "java", "go", "rustc", "cargo", "gcc", "clang",
+                 "make", "cmake", "ruby", "php", "perl", "python", "python3", "pip", "pip3", "git", "gradle", "pkg"}
+
+
 def is_safe_command(cmd):
     """Read-only commands that never need asking."""
+    cmd = HARMLESS_REDIRECT.sub(" ", " " + cmd)
     if re.search(r"[>`]|\$\(|\brm\b|\bsudo\b|\bmv\b|\bcp\b|\bchmod\b|\btee\b|-delete\b|-exec\b", cmd):
         return False
     for seg in re.split(r"&&|\|\||;|\|", cmd):
@@ -574,7 +582,9 @@ def is_safe_command(cmd):
             continue
         if w[0] == "git" and len(w) > 1 and w[1] in SAFE_GIT:
             continue
-        if w[0] in SAFE_COMMANDS:
+        if w[0] in SAFE_COMMANDS or w[0] == "type" or (w[0] == "command" and len(w) > 1 and w[1] in ("-v", "-V")):
             continue
+        if "/" not in w[0] and len(w) == 2 and (w[1] in VERSION_FLAGS or (w[1] == "-v" and w[0] in SHORT_VERSION)):
+            continue  # "node --version", "python3 -V": which version is installed
         return False
     return True

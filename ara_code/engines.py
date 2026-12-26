@@ -303,7 +303,8 @@ def list_models(engine, base_url=None, cred=None):
             if engine.id == "openrouter" and "tools" not in (m.get("supported_parameters") or ["tools"]):
                 continue  # she needs tool calling to read and edit files
             names.append(mid)
-    return rank(engine, names)
+    gone = set(load_config().get("gone_models", []))  # listed by the engine, refused when asked
+    return rank(engine, [n for n in names if n not in gone])
 
 
 def rank(engine, names):

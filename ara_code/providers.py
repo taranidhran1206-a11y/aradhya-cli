@@ -14,6 +14,7 @@ Every provider's stream() yields events:
 import base64
 import json
 import os
+import re
 import time
 import urllib.request
 import uuid
@@ -23,6 +24,44 @@ GEMINI_FALLBACKS = ["gemini-flash-latest", "gemini-3.8-flash", "gemini-3.5-flash
 
 class ProviderError(Exception):
     pass
+
+
+
+# Google sometimes keeps listing a model it no longer serves to new keys, and says which one to use instead.
+_REPLACEMENT = re.compile(r"use (?:models/)?(gemini-[\w.-]+)", re.I)
+
+
+def _model_gone(msg):
+    """True when the error says this model doesn't exist (any more) for this key."""
+    return "404" in msg or "NOT_FOUND" in msg or "no longer available" in msg.lower()
+
+
+def _replacement(msg):
+    m = _REPLACEMENT.search(msg)
+    return m.group(1).rstrip(".,;:") if m else None
+
+
+def _remember_gone(gone, working):
+    """Keep `gone` out of the model list from now on, and if it's the saved model, save the one that answered."""
+    try:
+        from . import engines
+        cfg = engines.load_config()
+        dead = [m for m in cfg.get("gone_models", []) if m != working]
+        if gone not in dead:
+            dead.append(gone)
+        changes = {"gone_models": dead[-50:]}
+        if cfg.get("model") == gone:
+            changes["model"] = working
+        engines.save_config(**changes)
+    except Exception:  # noqa: BLE001 - remembering is a nicety; answering matters more
+        pass
+
+
+def _handover_notice(requested, model, errors, gone):
+    if gone:
+        return (f"{requested} isn't available to your key any more, so I've switched to {model} and saved it. "
+                f"(/model picks another.)")
+    return f"{errors[0]}; {model} answered instead."
 
 
 def _new_id():
@@ -145,6 +184,7 @@ class GeminiProvider:
         requested = self.model
         order = [self.model] + [m for m in GEMINI_FALLBACKS if m != self.model]
         errors, empty = [], []
+        gone = set()  # models this key can't use at all
         no_think = set()  # models that refused the thinking setting
         for attempt in range(self.attempts):
             busy = []
@@ -184,7 +224,9 @@ class GeminiProvider:
                         empty.append(model)
                         continue
                     if model != requested and errors:
-                        yield ("notice", f"{errors[0]}; {model} answered instead.")
+                        if requested in gone:
+                            _remember_gone(requested, model)
+                        yield ("notice", _handover_notice(requested, model, errors, requested in gone))
                     self.model = model  # stick with the one that works
                     return
                 except Exception as e:  # noqa: BLE001 - try the next model
@@ -196,6 +238,12 @@ class GeminiProvider:
                         busy.append(model)
                         continue
                     errors.append(f"{model}: {msg[:200]}")
+                    if _model_gone(msg):
+                        gone.add(model)
+                        alt = _replacement(msg)
+                        if alt and alt not in order:
+                            order.insert(order.index(model) + 1, alt)  # Google's own suggestion goes next
+                        continue
                     if "API key" in msg or "PERMISSION_DENIED" in msg:
                         raise ProviderError("Gemini refused the request.\n" + errors[-1])
                     if "INVALID_ARGUMENT" in msg and "model" not in msg.lower():
@@ -253,6 +301,7 @@ class GeminiProvider:
         requested = self.model
         order = [self.model] + [m for m in GEMINI_FALLBACKS if m != self.model]
         errors, empty = [], []
+        gone = set()
         no_think = set()
         for attempt in range(self.attempts):
             busy = []
@@ -296,7 +345,9 @@ class GeminiProvider:
                         empty.append(model)
                         continue
                     if model != requested and errors:
-                        yield ("notice", f"{errors[0]}; {model} answered instead.")
+                        if requested in gone:
+                            _remember_gone(requested, model)
+                        yield ("notice", _handover_notice(requested, model, errors, requested in gone))
                     self.model = model
                     return
                 except urllib.error.HTTPError as e:
@@ -307,7 +358,11 @@ class GeminiProvider:
                         continue
                     msg = f"{e.code} {text[:200]}"
                     errors.append(f"{model}: {msg}")
-                    if e.code == 404:
+                    if e.code == 404 or "no longer available" in text.lower():
+                        gone.add(model)
+                        alt = _replacement(text)
+                        if alt and alt not in order:
+                            order.insert(order.index(model) + 1, alt)  # Google's own suggestion goes next
                         continue  # no such model on this key: the next one
                     if e.code in (400, 401, 403):
                         hint = ("\nYour Google account may not be allowed to use this sign-in yet, or the sign-in expired. "
