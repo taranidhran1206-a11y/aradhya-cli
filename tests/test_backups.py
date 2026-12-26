@@ -79,9 +79,9 @@ class BackupTests(_Brains):
         prov = self.providers.Failover(main)
         events = self.run_stream(prov)
         self.assertEqual(events[0][0], "notice")
-        self.assertIn("so OpenAI · gpt-5-mini took over", events[0][1])
+        self.assertIn("so OpenAI · gpt-6.2-sol took over", events[0][1])
         self.assertIn(("text", "hi from openai"), events)
-        self.assertEqual((prov.name, prov.model), ("openai", "gpt-5-mini"))
+        self.assertEqual((prov.name, prov.model), ("openai", "gpt-6.2-sol"))
         # the next message goes straight to the backup, no notice
         events = self.run_stream(prov)
         self.assertEqual(events[0], ("text", "hi from openai"))
@@ -89,13 +89,13 @@ class BackupTests(_Brains):
 
     def test_every_brain_failing_lists_them_and_how_to_fix(self):
         os.environ["OPENAI_API_KEY"] = "sk-o"
-        self.made["openai"] = FakeBrain("openai", "gpt-5-mini", fail="openai (gpt-5-mini): Out of quota or rate limited")
+        self.made["openai"] = FakeBrain("openai", "gpt-6.2-sol", fail="openai (gpt-6.2-sol): Out of quota or rate limited")
         prov = self.providers.Failover(FakeBrain("gemini", "g", fail="Gemini refused the request.\n403"))
         with self.assertRaises(self.providers.ProviderError) as cm:
             self.run_stream(prov)
         msg = str(cm.exception)
         self.assertIn("None of her brains answered", msg)
-        self.assertIn("OpenAI · gpt-5-mini is out of quota", msg)
+        self.assertIn("OpenAI · gpt-6.2-sol is out of quota", msg)
         self.assertIn("/login openrouter", msg)
 
     def test_no_backups_keeps_the_original_error(self):
@@ -203,7 +203,7 @@ class CommandTests(unittest.TestCase):
     def test_backup_command(self):
         os.environ["OPENAI_API_KEY"] = "sk-o"
         self.onboarding.backup_cmd(self.ui, "", current=("gemini", "g"))
-        self.assertIn("1. OpenAI · gpt-5-mini", self.out.getvalue())
+        self.assertIn("1. OpenAI · gpt-6.2-sol", self.out.getvalue())
         self.onboarding.backup_cmd(self.ui, "add groq", current=("gemini", "g"))
         self.assertIn("isn't connected yet", self.out.getvalue())
         self.assertEqual(self.engines.load_config()["backups"], [{"engine": "groq", "model": "openai/gpt-oss-120b"}])

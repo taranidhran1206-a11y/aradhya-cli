@@ -1,5 +1,5 @@
-"""Models a key can't use: Google's suggested replacement is tried, the one that answers is saved, the dead one is
-hidden from /model. Read-only commands with harmless redirections don't ask."""
+"""Models Google refuses: its suggested replacement is tried next, for that session only. Slow and blank models.
+Read-only commands with harmless redirections don't ask."""
 import io
 import json
 import os
@@ -68,22 +68,15 @@ class RetiredModelRest(unittest.TestCase):
             events = list(g.stream([{"role": "user", "text": "hi"}], "sys", []))
         return g, asked, events
 
-    def test_googles_suggestion_is_tried_next_and_saved(self):
+    def test_googles_suggestion_is_tried_next_for_this_session_only(self):
         cfg = Config(engine="gemini", model="gemini-4-argon")
         g, asked, events = self.run_with(cfg)
         self.assertEqual(asked, ["gemini-4-argon", "gemini-4-carbon"])
-        self.assertEqual(g.model, "gemini-4-carbon")
-        self.assertEqual(cfg.data["model"], "gemini-4-carbon")
-        self.assertEqual(cfg.data["gone_models"], ["gemini-4-argon"])
+        self.assertEqual(g.model, "gemini-4-carbon")  # this session
+        self.assertEqual(cfg.data, {"engine": "gemini", "model": "gemini-4-argon"})  # her saved choice is kept
         note = [v for k, v in events if k == "notice"][0]
-        self.assertIn("isn't available to your key any more", note)
-        self.assertIn("gemini-4-carbon", note)
-
-    def test_a_different_saved_model_is_left_alone(self):
-        cfg = Config(engine="gemini", model="gemini-flash-latest")
-        self.run_with(cfg)
-        self.assertEqual(cfg.data["model"], "gemini-flash-latest")
-        self.assertEqual(cfg.data["gone_models"], ["gemini-4-argon"])
+        self.assertIn("Google refused gemini-4-argon just now", note)
+        self.assertIn("gemini-4-carbon answered instead", note)
 
 
 @unittest.skipUnless(__import__("importlib").util.find_spec("google.genai"), "needs google-genai")
@@ -101,11 +94,9 @@ class RetiredModelSdk(unittest.TestCase):
 
         g = GeminiProvider(model="gemini-4-argon", api_key="k")
         g._client = NS(models=NS(generate_content_stream=gen))
-        cfg = Config(engine="gemini", model="gemini-4-argon")
-        with mock.patch.object(engines, "load_config", cfg.load), mock.patch.object(engines, "save_config", cfg.save):
-            list(g.stream([{"role": "user", "text": "hi"}], "sys", []))
+        list(g.stream([{"role": "user", "text": "hi"}], "sys", []))
         self.assertEqual(asked, ["gemini-4-argon", "gemini-4-carbon"])
-        self.assertEqual(cfg.data["model"], "gemini-4-carbon")
+        self.assertEqual(g.model, "gemini-4-carbon")
 
     def test_a_refused_key_is_still_an_error(self):
         g = GeminiProvider(model="gemini-flash-latest", api_key="k")
@@ -121,16 +112,40 @@ class RetiredModelSdk(unittest.TestCase):
 
 
 class ModelList(unittest.TestCase):
-    def test_gone_models_are_hidden(self):
+    def test_retired_and_paid_gemini_models(self):
         listed = {"models": [{"name": "models/" + n, "supportedGenerationMethods": ["generateContent"]}
-                             for n in ("gemini-4-argon", "gemini-4-carbon", "gemini-flash-latest")]}
-        cfg = Config(engine="gemini", gone_models=["gemini-4-argon"])
-        with mock.patch.object(engines, "_http", lambda *a, **k: listed), \
-                mock.patch.object(engines, "load_config", cfg.load):
+                             for n in ("gemini-4-argon", "gemini-4-carbon", "gemini-helium", "gemini-flash-latest",
+                                       "gemini-3.6-flash", "gemini-3.8-flash", "gemini-decision-2")]}
+        with mock.patch.object(engines, "_http", lambda *a, **k: listed):
             names = engines.list_models(engines.get("gemini"), cred={"key": "k"})
-        self.assertNotIn("gemini-4-argon", names)
-        self.assertEqual(names[0], "gemini-flash-latest")
-        self.assertIn("gemini-4-carbon", names)
+        self.assertEqual(names[:3], ["gemini-flash-latest", "gemini-helium", "gemini-3.8-flash"])
+        self.assertNotIn("gemini-4-argon", names)  # retired: new projects can't call it
+        self.assertNotIn("gemini-decision-2", names)  # a scoring model, not a chat one
+        self.assertTrue(engines.heavy_model("gemini-4-carbon") and engines.heavy_model("gemini-4-neon"))
+        self.assertFalse(engines.heavy_model("gemini-helium"))
+
+    def test_newest_of_each_family_comes_first(self):
+        r = lambda eid, names: engines.rank(engines.get(eid), names)  # noqa: E731
+        self.assertEqual(r("openai", ["gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.3-astra", "gpt-6-luna"])[:2],
+                         ["gpt-6.2-sol", "gpt-6.3-astra"])
+        self.assertEqual(r("xai", ["grok-4.20-beta", "grok-4.6", "grok-4.7"])[0], "grok-4.7")
+        self.assertEqual(r("anthropic", ["claude-sonnet-5", "claude-sonnet-5-5", "claude-sonnet-4-5-20250929"])[0],
+                         "claude-sonnet-5-5")
+        self.assertEqual(r("deepseek", ["deepseek-chat", "deepseek-reasoner", "deepseek-flash", "deepseek-v4-pro"]),
+                         ["deepseek-v4-pro", "deepseek-flash"])
+        self.assertEqual(r("nvidia", ["nvidia/nemotron-3-super-120b-a12b", "nvidia/nemotron-3-ultra-550b-a55b"]),
+                         ["nvidia/nemotron-3-ultra-550b-a55b"])
+        self.assertEqual(r("mistral", ["devstral-2512", "mistral-large-latest", "mistral-medium-latest"]),
+                         ["mistral-medium-latest", "mistral-large-latest"])
+
+    def test_defaults_are_current(self):
+        want = {"gemini": "gemini-flash-latest", "openai": "gpt-6.2-sol", "anthropic": "claude-sonnet-5-5",
+                "deepseek": "deepseek-v4-pro", "mistral": "mistral-medium-latest", "xai": "grok-4.7",
+                "nvidia": "nvidia/nemotron-3-ultra-550b-a55b", "groq": "openai/gpt-oss-120b", "ollama": "qwen3.5:9b"}
+        for eid, model in want.items():
+            self.assertEqual(engines.get(eid).default_model, model, eid)
+            e = engines.get(eid)  # a brain's own default must never be one it hides
+            self.assertFalse(any(__import__("re").search(p, model, __import__("re").I) for p in e.skip), eid)
 
 
 class ReadOnlyCommands(unittest.TestCase):
@@ -176,3 +191,48 @@ class InSessionModelPick(unittest.TestCase):
         self.assertEqual(calls, ["model", "check"])
         self.assertEqual(res, ("model", "gemini-4-carbon"))
         self.assertEqual(cfg.data["model"], "gemini-4-carbon")
+
+
+class SlowAndBlankModels(unittest.TestCase):
+    def test_a_slow_model_is_not_cut_off_before_it_speaks(self):
+        from ara_code import onboarding
+        clock = iter([0, 70, 70, 71, 71, 72, 72, 73])
+
+        class Slow:
+            model = "gemini-4-carbon"
+
+            def stream(self, *a, **k):
+                yield ("usage", (10, 0))  # first thing after a long think: the token count, then the words
+                yield ("text", "Hi Jordan!")
+
+        w = onboarding.Wizard.__new__(onboarding.Wizard)
+        w.c, w.engine, w.model, w.base_url, w.cred, w.name = mock.MagicMock(), engines.get("gemini"), \
+            "gemini-4-carbon", None, {"key": "k"}, "Jordan"
+        w.done_line = mock.MagicMock()
+        w.warn = mock.MagicMock()
+        with mock.patch("ara_code.providers.provider_for", lambda *a, **k: Slow()), \
+                mock.patch.object(onboarding.time, "time", lambda: next(clock, 80)):
+            self.assertIsNone(w.step_check())
+        w.warn.assert_not_called()
+
+    def test_blank_answers_hand_over_to_the_next_model(self):
+        g = GeminiProvider(model="gemini-4-carbon", api_key="k")
+        g._client = None
+        asked = []
+
+        def fake_urlopen(req, timeout=120):
+            model = req.full_url.split("/models/")[1].split(":")[0]
+            asked.append(model)
+            return sse("  \n" if model == "gemini-4-carbon" else "Hello!")
+
+        with mock.patch("urllib.request.urlopen", fake_urlopen):
+            events = list(g.stream([{"role": "user", "text": "hi"}], "sys", []))
+        self.assertEqual(asked[:2], ["gemini-4-carbon", providers.GEMINI_FALLBACKS[0]])
+        self.assertIn("Hello!", [v for k, v in events if k == "text"])
+        self.assertEqual(g.model, providers.GEMINI_FALLBACKS[0])
+
+    def test_heavy_models_are_marked(self):
+        for m in ("gemini-4-carbon", "gemini-4-argon", "gemini-2.5-pro", "gemini-pro-latest"):
+            self.assertTrue(engines.heavy_model(m), m)
+        for m in ("gemini-flash-latest", "gemini-3.8-flash", "gemini-flash-lite-latest", "gpt-5-mini"):
+            self.assertFalse(engines.heavy_model(m), m)

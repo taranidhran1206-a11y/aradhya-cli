@@ -19,7 +19,10 @@ import time
 import urllib.request
 import uuid
 
-GEMINI_FALLBACKS = ["gemini-flash-latest", "gemini-3.8-flash", "gemini-3.5-flash", "gemini-flash-lite-latest"]
+# All on Google's free tier (December 2026). gemini-flash-latest is the newest Flash under another name (same limits),
+# so each next one is a different model with its own limits.
+GEMINI_FALLBACKS = ["gemini-flash-latest", "gemini-flash-lite-latest", "gemini-helium", "gemini-3.6-flash",
+                    "gemini-3.5-flash-lite"]
 
 
 class ProviderError(Exception):
@@ -41,26 +44,10 @@ def _replacement(msg):
     return m.group(1).rstrip(".,;:") if m else None
 
 
-def _remember_gone(gone, working):
-    """Keep `gone` out of the model list from now on, and if it's the saved model, save the one that answered."""
-    try:
-        from . import engines
-        cfg = engines.load_config()
-        dead = [m for m in cfg.get("gone_models", []) if m != working]
-        if gone not in dead:
-            dead.append(gone)
-        changes = {"gone_models": dead[-50:]}
-        if cfg.get("model") == gone:
-            changes["model"] = working
-        engines.save_config(**changes)
-    except Exception:  # noqa: BLE001 - remembering is a nicety; answering matters more
-        pass
-
-
 def _handover_notice(requested, model, errors, gone):
-    if gone:
-        return (f"{requested} isn't available to your key any more, so I've switched to {model} and saved it. "
-                f"(/model picks another.)")
+    if gone:  # Google's 404s for a model can be temporary, so this lasts only until she's restarted
+        return (f"Google refused {requested} just now ({errors[0].split(': ', 1)[-1][:120]}). "
+                f"{model} answered instead, and she'll keep using it this session. (/model picks another.)")
     return f"{errors[0]}; {model} answered instead."
 
 
@@ -190,6 +177,7 @@ class GeminiProvider:
             busy = []
             for model in order:
                 started, finish, blocked, thought = False, None, None, False
+                said = called = False
                 think = None if model in no_think else _gemini_thinking(effort)
                 try:
                     for chunk in self._client.models.generate_content_stream(
@@ -211,21 +199,20 @@ class GeminiProvider:
                                 thought = True
                                 continue
                             if part.function_call:
-                                started = True
+                                started = called = True
                                 fc = part.function_call
                                 sig = base64.b64encode(part.thought_signature).decode() if part.thought_signature else None
                                 yield ("tool_call", {"id": fc.id or _new_id(), "gid": fc.id, "name": fc.name,
                                                      "args": dict(fc.args or {}), "sig": sig})
                             elif part.text:
                                 started = True
+                                said = said or bool(part.text.strip())
                                 yield ("text", part.text)
-                    if not started:  # finished without a word: say why, and let the next model answer
+                    if not started or (not said and not called):  # no words: say why, let the next model answer
                         errors.append(f"{model}: {_empty_why(finish, blocked, thought)}")
                         empty.append(model)
                         continue
                     if model != requested and errors:
-                        if requested in gone:
-                            _remember_gone(requested, model)
                         yield ("notice", _handover_notice(requested, model, errors, requested in gone))
                     self.model = model  # stick with the one that works
                     return
@@ -314,6 +301,7 @@ class GeminiProvider:
                 url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse"
                 req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", **self._headers()})
                 started, finish, blocked, thought = False, None, None, False
+                said = called = False
                 try:
                     with urllib.request.urlopen(req, timeout=120) as resp:
                         for raw in resp:
@@ -332,21 +320,20 @@ class GeminiProvider:
                                         thought = True
                                         continue
                                     if "functionCall" in part:
-                                        started = True
+                                        started = called = True
                                         fc = part["functionCall"]
                                         yield ("tool_call", {"id": fc.get("id") or _new_id(), "gid": fc.get("id"),
                                                              "name": fc["name"], "args": fc.get("args") or {},
                                                              "sig": part.get("thoughtSignature")})
                                     elif part.get("text"):
                                         started = True
+                                        said = said or bool(part["text"].strip())
                                         yield ("text", part["text"])
-                    if not started:  # finished without a word: say why, and let the next model answer
+                    if not started or (not said and not called):  # no words: say why, let the next model answer
                         errors.append(f"{model}: {_empty_why(finish, blocked, thought)}")
                         empty.append(model)
                         continue
                     if model != requested and errors:
-                        if requested in gone:
-                            _remember_gone(requested, model)
                         yield ("notice", _handover_notice(requested, model, errors, requested in gone))
                     self.model = model
                     return
