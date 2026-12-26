@@ -540,7 +540,8 @@ class Wizard:
         items = []
         for m in models:
             tag = "my pick" if m == best else ("current" if m == current else "")
-            items.append({"label": m, "tag": tag, "tag_style": f"fg:{GOLD}" if m == best else f"fg:{MUTED}"})
+            items.append({"label": m, "tag": tag, "tag_style": f"fg:{GOLD}" if m == best else f"fg:{MUTED}",
+                          "hint": "slow deep thinker, may need a paid key" if engines.heavy_model(m) else ""})
         items.append({"label": "Type a model name…", "hint": "", "always": True, "typed": True})
         default = models.index(current) if current else 0
         r = pick(items, default=default, filterable=len(models) > 8)
@@ -571,8 +572,8 @@ class Wizard:
                                              [], temperature=0.7, effort="low"):  # a quick hello, no long thinking
                     if kind == "text":
                         reply.append(val)
-                    if time.time() - t0 > 60:
-                        break
+                    if "".join(reply).strip() and time.time() - t0 > 30:
+                        break  # she's talking: enough to know this model works
             except Exception as ex:  # noqa: BLE001
                 err = ex
         if err is None and "".join(reply).strip():
@@ -584,7 +585,11 @@ class Wizard:
             if self.model != asked:
                 self.c.print(Text(f"             {asked} didn't answer, so I'll use {self.model}", style=FAINT))
             return None
-        msg = str(err) if err else "the reply came back empty"
+        took = time.time() - t0
+        msg = str(err) if err else f"the reply came back empty after {took:.0f}s"
+        if engines.heavy_model(self.model):
+            msg += (f"\n{self.model} is one of the slow deep-thinking models, and some of them need a paid key. "
+                    f"gemini-flash-latest is quick and free")
         lines = msg.splitlines()
         self.warn("She couldn't answer: " + lines[0][:200])
         for extra in lines[1:6]:  # what each model said, so the reason is on screen

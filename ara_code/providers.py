@@ -190,6 +190,7 @@ class GeminiProvider:
             busy = []
             for model in order:
                 started, finish, blocked, thought = False, None, None, False
+                said = called = False
                 think = None if model in no_think else _gemini_thinking(effort)
                 try:
                     for chunk in self._client.models.generate_content_stream(
@@ -211,15 +212,16 @@ class GeminiProvider:
                                 thought = True
                                 continue
                             if part.function_call:
-                                started = True
+                                started = called = True
                                 fc = part.function_call
                                 sig = base64.b64encode(part.thought_signature).decode() if part.thought_signature else None
                                 yield ("tool_call", {"id": fc.id or _new_id(), "gid": fc.id, "name": fc.name,
                                                      "args": dict(fc.args or {}), "sig": sig})
                             elif part.text:
                                 started = True
+                                said = said or bool(part.text.strip())
                                 yield ("text", part.text)
-                    if not started:  # finished without a word: say why, and let the next model answer
+                    if not started or (not said and not called):  # no words: say why, let the next model answer
                         errors.append(f"{model}: {_empty_why(finish, blocked, thought)}")
                         empty.append(model)
                         continue
@@ -314,6 +316,7 @@ class GeminiProvider:
                 url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse"
                 req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", **self._headers()})
                 started, finish, blocked, thought = False, None, None, False
+                said = called = False
                 try:
                     with urllib.request.urlopen(req, timeout=120) as resp:
                         for raw in resp:
@@ -332,15 +335,16 @@ class GeminiProvider:
                                         thought = True
                                         continue
                                     if "functionCall" in part:
-                                        started = True
+                                        started = called = True
                                         fc = part["functionCall"]
                                         yield ("tool_call", {"id": fc.get("id") or _new_id(), "gid": fc.get("id"),
                                                              "name": fc["name"], "args": fc.get("args") or {},
                                                              "sig": part.get("thoughtSignature")})
                                     elif part.get("text"):
                                         started = True
+                                        said = said or bool(part["text"].strip())
                                         yield ("text", part["text"])
-                    if not started:  # finished without a word: say why, and let the next model answer
+                    if not started or (not said and not called):  # no words: say why, let the next model answer
                         errors.append(f"{model}: {_empty_why(finish, blocked, thought)}")
                         empty.append(model)
                         continue

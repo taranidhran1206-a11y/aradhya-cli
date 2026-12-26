@@ -321,6 +321,14 @@ def rank(engine, names):
     return top + rest
 
 
+# Gemini's heavy reasoning models: slow to answer even "hi", and often not on the free tier.
+HEAVY = re.compile(r"^gemini-.*(-pro\b|pro-latest|argon|carbon|deep-?think|ultra)", re.I)
+
+
+def heavy_model(name):
+    return bool(name and HEAVY.search(name))
+
+
 def suggested(engine, models):
     return models[0] if models else engine.default_model
 

@@ -176,3 +176,48 @@ class InSessionModelPick(unittest.TestCase):
         self.assertEqual(calls, ["model", "check"])
         self.assertEqual(res, ("model", "gemini-4-carbon"))
         self.assertEqual(cfg.data["model"], "gemini-4-carbon")
+
+
+class SlowAndBlankModels(unittest.TestCase):
+    def test_a_slow_model_is_not_cut_off_before_it_speaks(self):
+        from ara_code import onboarding
+        clock = iter([0, 70, 70, 71, 71, 72, 72, 73])
+
+        class Slow:
+            model = "gemini-4-carbon"
+
+            def stream(self, *a, **k):
+                yield ("usage", (10, 0))  # first thing after a long think: the token count, then the words
+                yield ("text", "Hi Jordan!")
+
+        w = onboarding.Wizard.__new__(onboarding.Wizard)
+        w.c, w.engine, w.model, w.base_url, w.cred, w.name = mock.MagicMock(), engines.get("gemini"), \
+            "gemini-4-carbon", None, {"key": "k"}, "Jordan"
+        w.done_line = mock.MagicMock()
+        w.warn = mock.MagicMock()
+        with mock.patch("ara_code.providers.provider_for", lambda *a, **k: Slow()), \
+                mock.patch.object(onboarding.time, "time", lambda: next(clock, 80)):
+            self.assertIsNone(w.step_check())
+        w.warn.assert_not_called()
+
+    def test_blank_answers_hand_over_to_the_next_model(self):
+        g = GeminiProvider(model="gemini-4-carbon", api_key="k")
+        g._client = None
+        asked = []
+
+        def fake_urlopen(req, timeout=120):
+            model = req.full_url.split("/models/")[1].split(":")[0]
+            asked.append(model)
+            return sse("  \n" if model == "gemini-4-carbon" else "Hello!")
+
+        with mock.patch("urllib.request.urlopen", fake_urlopen):
+            events = list(g.stream([{"role": "user", "text": "hi"}], "sys", []))
+        self.assertEqual(asked[:2], ["gemini-4-carbon", providers.GEMINI_FALLBACKS[0]])
+        self.assertIn("Hello!", [v for k, v in events if k == "text"])
+        self.assertEqual(g.model, providers.GEMINI_FALLBACKS[0])
+
+    def test_heavy_models_are_marked(self):
+        for m in ("gemini-4-carbon", "gemini-4-argon", "gemini-2.5-pro", "gemini-pro-latest"):
+            self.assertTrue(engines.heavy_model(m), m)
+        for m in ("gemini-flash-latest", "gemini-3.8-flash", "gemini-flash-lite-latest", "gpt-5-mini"):
+            self.assertFalse(engines.heavy_model(m), m)
