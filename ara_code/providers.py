@@ -19,8 +19,10 @@ import time
 import urllib.request
 import uuid
 
-# All on Google's free tier (December 2026), quickest first
-GEMINI_FALLBACKS = ["gemini-flash-latest", "gemini-3.8-flash", "gemini-helium", "gemini-3.6-flash", "gemini-flash-lite-latest"]
+# All on Google's free tier (December 2026). gemini-flash-latest is the newest Flash under another name (same limits),
+# so each next one is a different model with its own limits.
+GEMINI_FALLBACKS = ["gemini-flash-latest", "gemini-flash-lite-latest", "gemini-helium", "gemini-3.6-flash",
+                    "gemini-3.5-flash-lite"]
 
 
 class ProviderError(Exception):
