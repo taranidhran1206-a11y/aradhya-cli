@@ -41,26 +41,10 @@ def _replacement(msg):
     return m.group(1).rstrip(".,;:") if m else None
 
 
-def _remember_gone(gone, working):
-    """Keep `gone` out of the model list from now on, and if it's the saved model, save the one that answered."""
-    try:
-        from . import engines
-        cfg = engines.load_config()
-        dead = [m for m in cfg.get("gone_models", []) if m != working]
-        if gone not in dead:
-            dead.append(gone)
-        changes = {"gone_models": dead[-50:]}
-        if cfg.get("model") == gone:
-            changes["model"] = working
-        engines.save_config(**changes)
-    except Exception:  # noqa: BLE001 - remembering is a nicety; answering matters more
-        pass
-
-
 def _handover_notice(requested, model, errors, gone):
-    if gone:
-        return (f"{requested} isn't available to your key any more, so I've switched to {model} and saved it. "
-                f"(/model picks another.)")
+    if gone:  # Google's 404s for a model can be temporary, so this lasts only until she's restarted
+        return (f"Google refused {requested} just now ({errors[0].split(': ', 1)[-1][:120]}). "
+                f"{model} answered instead, and she'll keep using it this session. (/model picks another.)")
     return f"{errors[0]}; {model} answered instead."
 
 
@@ -226,8 +210,6 @@ class GeminiProvider:
                         empty.append(model)
                         continue
                     if model != requested and errors:
-                        if requested in gone:
-                            _remember_gone(requested, model)
                         yield ("notice", _handover_notice(requested, model, errors, requested in gone))
                     self.model = model  # stick with the one that works
                     return
@@ -349,8 +331,6 @@ class GeminiProvider:
                         empty.append(model)
                         continue
                     if model != requested and errors:
-                        if requested in gone:
-                            _remember_gone(requested, model)
                         yield ("notice", _handover_notice(requested, model, errors, requested in gone))
                     self.model = model
                     return

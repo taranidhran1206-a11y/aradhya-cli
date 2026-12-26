@@ -1,5 +1,5 @@
-"""Models a key can't use: Google's suggested replacement is tried, the one that answers is saved, the dead one is
-hidden from /model. Read-only commands with harmless redirections don't ask."""
+"""Models Google refuses: its suggested replacement is tried next, for that session only. Slow and blank models.
+Read-only commands with harmless redirections don't ask."""
 import io
 import json
 import os
@@ -68,22 +68,15 @@ class RetiredModelRest(unittest.TestCase):
             events = list(g.stream([{"role": "user", "text": "hi"}], "sys", []))
         return g, asked, events
 
-    def test_googles_suggestion_is_tried_next_and_saved(self):
+    def test_googles_suggestion_is_tried_next_for_this_session_only(self):
         cfg = Config(engine="gemini", model="gemini-4-argon")
         g, asked, events = self.run_with(cfg)
         self.assertEqual(asked, ["gemini-4-argon", "gemini-4-carbon"])
-        self.assertEqual(g.model, "gemini-4-carbon")
-        self.assertEqual(cfg.data["model"], "gemini-4-carbon")
-        self.assertEqual(cfg.data["gone_models"], ["gemini-4-argon"])
+        self.assertEqual(g.model, "gemini-4-carbon")  # this session
+        self.assertEqual(cfg.data, {"engine": "gemini", "model": "gemini-4-argon"})  # her saved choice is kept
         note = [v for k, v in events if k == "notice"][0]
-        self.assertIn("isn't available to your key any more", note)
-        self.assertIn("gemini-4-carbon", note)
-
-    def test_a_different_saved_model_is_left_alone(self):
-        cfg = Config(engine="gemini", model="gemini-flash-latest")
-        self.run_with(cfg)
-        self.assertEqual(cfg.data["model"], "gemini-flash-latest")
-        self.assertEqual(cfg.data["gone_models"], ["gemini-4-argon"])
+        self.assertIn("Google refused gemini-4-argon just now", note)
+        self.assertIn("gemini-4-carbon answered instead", note)
 
 
 @unittest.skipUnless(__import__("importlib").util.find_spec("google.genai"), "needs google-genai")
@@ -101,11 +94,9 @@ class RetiredModelSdk(unittest.TestCase):
 
         g = GeminiProvider(model="gemini-4-argon", api_key="k")
         g._client = NS(models=NS(generate_content_stream=gen))
-        cfg = Config(engine="gemini", model="gemini-4-argon")
-        with mock.patch.object(engines, "load_config", cfg.load), mock.patch.object(engines, "save_config", cfg.save):
-            list(g.stream([{"role": "user", "text": "hi"}], "sys", []))
+        list(g.stream([{"role": "user", "text": "hi"}], "sys", []))
         self.assertEqual(asked, ["gemini-4-argon", "gemini-4-carbon"])
-        self.assertEqual(cfg.data["model"], "gemini-4-carbon")
+        self.assertEqual(g.model, "gemini-4-carbon")
 
     def test_a_refused_key_is_still_an_error(self):
         g = GeminiProvider(model="gemini-flash-latest", api_key="k")
@@ -121,15 +112,13 @@ class RetiredModelSdk(unittest.TestCase):
 
 
 class ModelList(unittest.TestCase):
-    def test_gone_models_are_hidden(self):
+    def test_a_model_refused_once_stays_in_the_list(self):
         listed = {"models": [{"name": "models/" + n, "supportedGenerationMethods": ["generateContent"]}
                              for n in ("gemini-4-argon", "gemini-4-carbon", "gemini-flash-latest")]}
-        cfg = Config(engine="gemini", gone_models=["gemini-4-argon"])
-        with mock.patch.object(engines, "_http", lambda *a, **k: listed), \
-                mock.patch.object(engines, "load_config", cfg.load):
+        with mock.patch.object(engines, "_http", lambda *a, **k: listed):
             names = engines.list_models(engines.get("gemini"), cred={"key": "k"})
-        self.assertNotIn("gemini-4-argon", names)
         self.assertEqual(names[0], "gemini-flash-latest")
+        self.assertIn("gemini-4-argon", names)
         self.assertIn("gemini-4-carbon", names)
 
 
