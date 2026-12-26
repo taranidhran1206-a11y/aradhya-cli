@@ -724,8 +724,17 @@ def pick_model(ui, engine, base_url, current):
         return None
     try:
         if r == 0:
-            if w.step_model() is BACK:
-                return None
+            step = "Model"
+            while step:  # pick, then say hello with it, so a model the key can't use is caught now
+                if step == "Model":
+                    if w.step_model() is BACK:
+                        return None
+                    step = "Check"
+                elif step == "Check":
+                    step = w.step_check()
+                else:  # she offered another brain
+                    res = switch(ui)
+                    return ("brain", res) if res else None
             if engines.load_config().get("engine") == engine.id:
                 engines.save_config(model=w.model)
             return ("model", w.model)
