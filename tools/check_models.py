@@ -23,8 +23,8 @@ from ara_code import __version__, engines, providers
 from ara_code.agent import build_system
 from ara_code.tools import TOOLS
 
-COMMON = ["gemini-flash-latest", "gemini-3.8-flash", "gemini-3.5-flash", "gemini-flash-lite-latest",
-          "gemini-4-argon", "gemini-4-carbon"]
+COMMON = ["gemini-flash-latest", "gemini-helium", "gemini-3.8-flash", "gemini-4-hydrogen", "gemini-flash-lite-latest",
+          "gemini-4-carbon"]
 API = "https://generativelanguage.googleapis.com/v1beta/models/"
 
 

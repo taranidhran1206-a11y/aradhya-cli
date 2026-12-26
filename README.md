@@ -254,18 +254,23 @@ Every conversation is saved per folder in `~/.aradhya/sessions/`. The welcome sc
 
 ## Brains she can use
 
-| Brain | How she connects | Name for `--provider` / `ara login` |
-|---|---|---|
-| Google Gemini | Sign in with Google ([one-time setup](#signing-in-with-google)) | `google` |
-| OpenRouter (Claude, GPT, Gemini, Llama, Hermes and 300+ more) | Sign in with OpenRouter, or paste a key | `openrouter` |
-| Gemini | API key, free from [AI Studio](https://aistudio.google.com/apikey) | `gemini` |
-| OpenAI | API key | `openai` |
-| Anthropic (Claude) | API key | `anthropic` |
-| Nous Portal (Hermes models) | API key | `nous` |
-| Groq, DeepSeek, xAI, Mistral | API key | `groq`, `deepseek`, `xai`, `mistral` |
-| Ollama, LM Studio | Runs on your machine, no key | `ollama`, `lmstudio` |
-| Hermes Agent | Its API server, here or on EC2 (`:8642/v1`) | `hermes` |
-| Anything OpenAI-compatible | An address, and a key if it needs one | `custom` |
+| Brain | How she connects | Name for `--provider` / `ara login` | Her pick (December 2026) |
+|---|---|---|---|
+| Google Gemini | Sign in with Google ([one-time setup](#signing-in-with-google)) | `google` | `gemini-flash-latest` |
+| OpenRouter (Claude, GPT, Gemini, Llama, Hermes and 300+ more) | Sign in with OpenRouter, or paste a key | `openrouter` | `openrouter/free` |
+| Gemini | API key, free from [AI Studio](https://aistudio.google.com/apikey) | `gemini` | `gemini-flash-latest` |
+| OpenAI | API key | `openai` | `gpt-6.2-sol` |
+| Anthropic (Claude) | API key | `anthropic` | `claude-sonnet-5-5` |
+| Nous Portal (Hermes models) | API key | `nous` | `Hermes-4-70B` |
+| Groq | API key, free plan | `groq` | `openai/gpt-oss-120b` |
+| NVIDIA (Nemotron) | API key, free from [build.nvidia.com](https://build.nvidia.com) | `nvidia` | `nvidia/nemotron-3-ultra-550b-a55b` |
+| DeepSeek, xAI, Mistral | API key | `deepseek`, `xai`, `mistral` | `deepseek-v4-pro`, `grok-4.7`, `mistral-medium-latest` |
+| Ollama, LM Studio | Runs on your machine, no key | `ollama`, `lmstudio` | `qwen3.5:9b` on Ollama |
+| Hermes Agent | Its API server, here or on EC2 (`:8642/v1`) | `hermes` | its own |
+| Anything OpenAI-compatible | An address, and a key if it needs one | `custom` | yours |
+
+`/model` lists every model your key really has, her pick first, then the newest of each kind. On a free Gemini key,
+Helium, Hydrogen and the Flash models work; 4 Carbon and 4 Neon need a paid key, and 4 Argon is retired.
 
 ### When her brain fails
 
@@ -281,7 +286,7 @@ send her there works here too. A key you sign in with or paste wins over one in 
 For one session only, flags still work:
 
 ```bash
-ara --provider openrouter --model anthropic/claude-sonnet-4.5
+ara --provider openrouter --model anthropic/claude-sonnet-5.5
 ara --provider hermes --base-url http://<ec2-ip>:8642/v1
 ara --base-url https://any-openai-compatible/v1 --model name
 ```

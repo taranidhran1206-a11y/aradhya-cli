@@ -541,7 +541,7 @@ class Wizard:
         for m in models:
             tag = "my pick" if m == best else ("current" if m == current else "")
             items.append({"label": m, "tag": tag, "tag_style": f"fg:{GOLD}" if m == best else f"fg:{MUTED}",
-                          "hint": "slow deep thinker, may need a paid key" if engines.heavy_model(m) else ""})
+                          "hint": "paid key only" if engines.heavy_model(m) else ""})
         items.append({"label": "Type a model name…", "hint": "", "always": True, "typed": True})
         default = models.index(current) if current else 0
         r = pick(items, default=default, filterable=len(models) > 8)
@@ -588,8 +588,7 @@ class Wizard:
         took = time.time() - t0
         msg = str(err) if err else f"the reply came back empty after {took:.0f}s"
         if engines.heavy_model(self.model):
-            msg += (f"\n{self.model} is one of the slow deep-thinking models, and some of them need a paid key. "
-                    f"gemini-flash-latest is quick and free")
+            msg += (f"\n{self.model} isn't on Google's free tier. gemini-flash-latest and gemini-helium are free")
         lines = msg.splitlines()
         self.warn("She couldn't answer: " + lines[0][:200])
         for extra in lines[1:6]:  # what each model said, so the reason is on screen

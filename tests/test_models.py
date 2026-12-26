@@ -112,14 +112,40 @@ class RetiredModelSdk(unittest.TestCase):
 
 
 class ModelList(unittest.TestCase):
-    def test_a_model_refused_once_stays_in_the_list(self):
+    def test_retired_and_paid_gemini_models(self):
         listed = {"models": [{"name": "models/" + n, "supportedGenerationMethods": ["generateContent"]}
-                             for n in ("gemini-4-argon", "gemini-4-carbon", "gemini-flash-latest")]}
+                             for n in ("gemini-4-argon", "gemini-4-carbon", "gemini-helium", "gemini-flash-latest",
+                                       "gemini-3.6-flash", "gemini-3.8-flash", "gemini-decision-2")]}
         with mock.patch.object(engines, "_http", lambda *a, **k: listed):
             names = engines.list_models(engines.get("gemini"), cred={"key": "k"})
-        self.assertEqual(names[0], "gemini-flash-latest")
-        self.assertIn("gemini-4-argon", names)
-        self.assertIn("gemini-4-carbon", names)
+        self.assertEqual(names[:3], ["gemini-flash-latest", "gemini-helium", "gemini-3.8-flash"])
+        self.assertNotIn("gemini-4-argon", names)  # retired: new projects can't call it
+        self.assertNotIn("gemini-decision-2", names)  # a scoring model, not a chat one
+        self.assertTrue(engines.heavy_model("gemini-4-carbon") and engines.heavy_model("gemini-4-neon"))
+        self.assertFalse(engines.heavy_model("gemini-helium"))
+
+    def test_newest_of_each_family_comes_first(self):
+        r = lambda eid, names: engines.rank(engines.get(eid), names)  # noqa: E731
+        self.assertEqual(r("openai", ["gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.3-astra", "gpt-6-luna"])[:2],
+                         ["gpt-6.2-sol", "gpt-6.3-astra"])
+        self.assertEqual(r("xai", ["grok-4.20-beta", "grok-4.6", "grok-4.7"])[0], "grok-4.7")
+        self.assertEqual(r("anthropic", ["claude-sonnet-5", "claude-sonnet-5-5", "claude-sonnet-4-5-20250929"])[0],
+                         "claude-sonnet-5-5")
+        self.assertEqual(r("deepseek", ["deepseek-chat", "deepseek-reasoner", "deepseek-flash", "deepseek-v4-pro"]),
+                         ["deepseek-v4-pro", "deepseek-flash"])
+        self.assertEqual(r("nvidia", ["nvidia/nemotron-3-super-120b-a12b", "nvidia/nemotron-3-ultra-550b-a55b"]),
+                         ["nvidia/nemotron-3-ultra-550b-a55b"])
+        self.assertEqual(r("mistral", ["devstral-2512", "mistral-large-latest", "mistral-medium-latest"]),
+                         ["mistral-medium-latest", "mistral-large-latest"])
+
+    def test_defaults_are_current(self):
+        want = {"gemini": "gemini-flash-latest", "openai": "gpt-6.2-sol", "anthropic": "claude-sonnet-5-5",
+                "deepseek": "deepseek-v4-pro", "mistral": "mistral-medium-latest", "xai": "grok-4.7",
+                "nvidia": "nvidia/nemotron-3-ultra-550b-a55b", "groq": "openai/gpt-oss-120b", "ollama": "qwen3.5:9b"}
+        for eid, model in want.items():
+            self.assertEqual(engines.get(eid).default_model, model, eid)
+            e = engines.get(eid)  # a brain's own default must never be one it hides
+            self.assertFalse(any(__import__("re").search(p, model, __import__("re").I) for p in e.skip), eid)
 
 
 class ReadOnlyCommands(unittest.TestCase):

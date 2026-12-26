@@ -32,13 +32,17 @@ class Engine:
         return f"Engine({self.id})"
 
 
-GEMINI_PREFER = (r"^gemini-flash-latest$", r"^gemini-[\d.]+-flash$", r"^gemini-pro-latest$", r"^gemini-[\d.]+-pro$")
+# Models as of December 2026. Gemini's free tier: Helium, 4 Hydrogen and the Flash / Flash-Lite models. 4 Carbon and
+# 4 Neon are paid only, and 4 Argon is retired (new projects can't call it). Within each pattern the newest wins.
+GEMINI_PREFER = (r"^gemini-flash-latest$", r"^gemini-helium$", r"^gemini-[\d.]+-flash$", r"^gemini-4-hydrogen$",
+                 r"^gemini-flash-lite-latest$", r"^gemini-4-neon$", r"^gemini-4-carbon$")
 GEMINI_SKIP = (r"embedding", r"aqa", r"imagen", r"veo", r"tts", r"image", r"live", r"audio", r"learnlm", r"gemma",
-               r"exp", r"preview-\d\d-\d\d", r"robotics", r"computer-use", r"nano")
+               r"exp", r"preview-\d\d-\d\d", r"robotics", r"computer-use", r"nano", r"^gemini-4-argon",
+               r"decision", r"transcribe", r"lyria", r"banana")
 CHAT_SKIP = (r"embed", r"whisper", r"tts", r"audio", r"realtime", r"transcribe", r"dall-e", r"image", r"moderation",
              r"search", r"davinci", r"babbage", r"guard", r"rerank", r"vision-preview", r"sora", r"ocr")
 
-ALWAYS_SKIP = (r"embed", r"whisper", r"moderation", r"rerank", r"^tts-")
+ALWAYS_SKIP = (r"embed", r"whisper", r"moderation", r"rerank", r"^tts-", r"orpheus", r"allam")
 
 ENGINES = [
     # Sign in with the browser
@@ -48,47 +52,60 @@ ENGINES = [
            "Sign in with your browser", "openai", base="https://openrouter.ai/api/v1", env=("OPENROUTER_API_KEY",),
            key_url="https://openrouter.ai/keys", login="openrouter", default_model="openrouter/free",
            # openrouter/free picks a free model each time; openrouter/auto picks paid ones (402 on a free account)
-           prefer=(r"^openrouter/free$", r"^anthropic/claude-sonnet", r"^google/gemini-[\d.]+-flash$", r"^openai/gpt-5[\d.]*$",
-                   r"^qwen/qwen[\d.]*-coder", r"^deepseek/deepseek-chat", r"^nousresearch/hermes-4",
-                   r"^meta-llama/llama-[\d.]+-70b", r"^x-ai/grok-code")),
+           prefer=(r"^openrouter/free$", r"^anthropic/claude-sonnet", r"^google/gemini-flash", r"^google/gemini-helium",
+                   r"^openai/gpt-6[\d.]*-sol$", r"^qwen/qwen[\d.]*-coder", r"^deepseek/deepseek-v4",
+                   r"^nvidia/nemotron-3[\w.-]*ultra[\w.-]*:free$", r"^x-ai/grok-4", r"^nousresearch/hermes-4")),
     # Paste a key
     Engine("gemini", "Gemini API key", "free key from Google AI Studio", "Paste a key", "gemini",
            env=("GEMINI_API_KEY", "GOOGLE_API_KEY"), key_url="https://aistudio.google.com/apikey",
            default_model="gemini-flash-latest", prefer=GEMINI_PREFER, skip=GEMINI_SKIP),
     Engine("openai", "OpenAI", "GPT models", "Paste a key", "openai", base="https://api.openai.com/v1",
-           env=("OPENAI_API_KEY",), key_url="https://platform.openai.com/api-keys", default_model="gpt-5-mini",
-           prefer=(r"^gpt-5[\d.]*-mini$", r"^gpt-5[\d.]*$", r"^gpt-5[\d.]*-codex", r"^gpt-4\.1$", r"^o\d-mini$"),
-           skip=CHAT_SKIP + (r"^gpt-3", r"instruct", r"-\d{4}-\d\d-\d\d$", r"chatgpt", r"^codex-mini")),
+           env=("OPENAI_API_KEY",), key_url="https://platform.openai.com/api-keys", default_model="gpt-6.2-sol",
+           # GPT-6: Sol is the everyday coder, Astra the frontier one, Terra and Luna cheaper
+           prefer=(r"^gpt-6[\d.]*-sol$", r"^gpt-6[\d.]*-astra$", r"^gpt-6[\d.]*-terra$", r"^gpt-6[\d.]*-luna$",
+                   r"^gpt-5[\d.]*$"),
+           skip=CHAT_SKIP + (r"^gpt-3", r"instruct", r"-\d{4}-\d\d-\d\d$", r"chatgpt", r"^codex-mini", r"healthcare",
+                             r"^gpt-live")),
     Engine("anthropic", "Anthropic", "Claude models", "Paste a key", "openai", base="https://api.anthropic.com/v1",
            env=("ANTHROPIC_API_KEY",), key_url="https://console.anthropic.com/settings/keys",
-           default_model="claude-sonnet-4-5", prefer=(r"^claude-sonnet", r"^claude-opus", r"^claude-haiku")),
+           default_model="claude-sonnet-5-5",
+           prefer=(r"^claude-sonnet", r"^claude-opus", r"^claude-fable", r"^claude-haiku")),
     Engine("nous", "Nous Portal", "Hermes models from Nous Research", "Paste a key", "openai",
            base="https://inference-api.nousresearch.com/v1", env=("NOUS_API_KEY",),
            key_url="https://portal.nousresearch.com", default_model="Hermes-4-70B",
-           prefer=(r"hermes-4-405b", r"hermes-4-70b", r"hermes")),
+           prefer=(r"hermes-4[\w.-]*405b", r"hermes-4[\w.-]*70b", r"hermes")),
     Engine("groq", "Groq", "very fast open models", "Paste a key", "openai", base="https://api.groq.com/openai/v1",
            env=("GROQ_API_KEY",), key_url="https://console.groq.com/keys", default_model="openai/gpt-oss-120b",
-           prefer=(r"gpt-oss-120b", r"llama-3\.3-70b", r"kimi", r"qwen"), skip=CHAT_SKIP),
+           prefer=(r"gpt-oss-120b", r"qwen", r"gpt-oss-20b", r"llama-3\.3-70b", r"kimi"), skip=CHAT_SKIP),
     Engine("nvidia", "NVIDIA", "free Nemotron models · free key, no card", "Paste a key", "openai",
            base="https://integrate.api.nvidia.com/v1", env=("NVIDIA_API_KEY",),
-           key_url="https://build.nvidia.com/settings/api-keys", default_model="nvidia/nemotron-3-super-120b-a12b",
-           prefer=(r"nemotron-3[\w.-]*super", r"qwen[\w.-]*coder", r"nemotron-3[\w.-]*nano", r"llama-3\.3-70b"),
-           skip=CHAT_SKIP + (r"parse", r"reward", r"safety", r"retriever", r"vlm", r"vila", r"clip", r"nv-embed")),
-    Engine("deepseek", "DeepSeek", "DeepSeek chat and reasoner", "Paste a key", "openai",
+           key_url="https://build.nvidia.com/settings/api-keys", default_model="nvidia/nemotron-3-ultra-550b-a55b",
+           # Nemotron 3 Super's free endpoint ended in October 2026
+           prefer=(r"nemotron-3[\w.-]*ultra", r"nemotron-3\.5[\w.-]*super", r"nemotron-3\.5[\w.-]*lightning",
+                   r"qwen[\w.-]*coder", r"deepseek-v4"),
+           skip=CHAT_SKIP + (r"parse", r"reward", r"safety", r"retriever", r"vlm", r"vila", r"clip", r"nv-embed",
+                             r"decision", r"nemotron-3-super")),
+    Engine("deepseek", "DeepSeek", "DeepSeek V4 Pro and Flash", "Paste a key", "openai",
            base="https://api.deepseek.com/v1", env=("DEEPSEEK_API_KEY",), key_url="https://platform.deepseek.com/api_keys",
-           default_model="deepseek-chat", prefer=(r"^deepseek-chat$", r"^deepseek-reasoner$")),
+           # deepseek-chat and deepseek-reasoner were retired on 24 July 2026
+           default_model="deepseek-v4-pro", prefer=(r"^deepseek-v4[\d.]*-pro$", r"^deepseek-(v4[\d.]*-)?flash$", r"^deepseek-v"),
+           skip=(r"^deepseek-chat$", r"^deepseek-reasoner$", r"vision")),
     Engine("xai", "xAI", "Grok models", "Paste a key", "openai", base="https://api.x.ai/v1", env=("XAI_API_KEY",),
-           key_url="https://console.x.ai", default_model="grok-code-fast-1",
-           prefer=(r"^grok-code", r"^grok-4", r"^grok-3$"), skip=CHAT_SKIP),
-    Engine("mistral", "Mistral", "Devstral, Codestral, Mistral Large", "Paste a key", "openai",
+           key_url="https://console.x.ai", default_model="grok-4.7",
+           prefer=(r"^grok-[\d.]+$", r"^grok-4[\d.]*-fast", r"^grok-code"),
+           skip=CHAT_SKIP + (r"imagine", r"voice", r"non-reasoning", r"multi-agent", r"beta")),
+    Engine("mistral", "Mistral", "Mistral Medium, Large and Mistral 5", "Paste a key", "openai",
            base="https://api.mistral.ai/v1", env=("MISTRAL_API_KEY",), key_url="https://console.mistral.ai/api-keys",
-           default_model="devstral-medium-latest",
-           prefer=(r"^devstral.*latest$", r"^codestral-latest$", r"^mistral-large-latest$", r"^mistral-medium-latest$"),
-           skip=CHAT_SKIP + (r"-\d{4}$",)),
+           # Devstral left Mistral's API in 2026; Medium is Mistral's own replacement for coding
+           default_model="mistral-medium-latest",
+           prefer=(r"^mistral-medium-latest$", r"^mistral-large-latest$", r"^mistral-5-flash", r"^codestral-latest$",
+                   r"^mistral-small-latest$"),
+           skip=CHAT_SKIP + (r"-\d{4}$", r"voxtral", r"devstral")),
     # On your machine (or your server)
     Engine("ollama", "Ollama", "models running on this computer", "On your machine or server", "openai",
-           base="http://localhost:11434/v1", local=True, default_model="qwen2.5-coder",
-           prefer=(r"coder", r"qwen", r"llama", r"hermes"), skip=(r"embed",)),
+           base="http://localhost:11434/v1", local=True, default_model="qwen3.5:9b",
+           prefer=(r"^qwen4", r"qwen3-coder", r"^qwen3\.\d", r"gemma4", r"coder", r"qwen", r"llama", r"hermes"),
+           skip=(r"embed",)),
     Engine("lmstudio", "LM Studio", "models running in LM Studio", "On your machine or server", "openai",
            base="http://localhost:1234/v1", local=True, default_model="default", skip=(r"embed",)),
     Engine("hermes", "Hermes Agent", "your Hermes API server, here or on EC2", "On your machine or server", "openai",
@@ -306,22 +323,29 @@ def list_models(engine, base_url=None, cred=None):
     return rank(engine, names)
 
 
+def version(name):
+    """(newest-ness, plainness) of a model name, for picking the newest of a family: gpt-6.2-sol > gpt-6.1-sol,
+    grok-4.7 > grok-4.20, claude-sonnet-5-5 > claude-sonnet-5, and an alias beats a dated copy of itself."""
+    nums = [float(x) for x in re.findall(r"\d+(?:\.\d+)?", name)]
+    return tuple(n for n in nums if n < 1000), -sum(1 for n in nums if n >= 1000), -len(name)
+
+
 def rank(engine, names):
-    """Drop models that can't chat, put the engine's best coding models first, keep the rest in order."""
+    """Drop models that can't chat, put the engine's best coding models first (the newest of each kind), keep the
+    rest in order."""
     skip = engine.skip + ALWAYS_SKIP
     names = [n for n in dict.fromkeys(names) if not any(re.search(s, n, re.I) for s in skip)]
     top = []
     for pat in engine.prefer:
-        for n in names:
-            if n not in top and re.search(pat, n, re.I):
-                top.append(n)
-                break
+        found = [n for n in names if n not in top and re.search(pat, n, re.I)]
+        if found:
+            top.append(max(found, key=version))
     rest = sorted((n for n in names if n not in top), key=str.lower)
     return top + rest
 
 
-# Gemini's heavy reasoning models: slow to answer even "hi", and often not on the free tier.
-HEAVY = re.compile(r"^gemini-.*(-pro\b|pro-latest|argon|carbon|deep-?think|ultra)", re.I)
+# Gemini models outside Google's free tier (December 2026): 4 Carbon, 4 Neon, the Pro and Ultra ones.
+HEAVY = re.compile(r"^gemini-(4-(carbon|neon|argon)|.*-pro\b|pro-latest|.*deep-?think|.*ultra)", re.I)
 
 
 def heavy_model(name):

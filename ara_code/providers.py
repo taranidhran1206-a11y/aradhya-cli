@@ -19,7 +19,8 @@ import time
 import urllib.request
 import uuid
 
-GEMINI_FALLBACKS = ["gemini-flash-latest", "gemini-3.8-flash", "gemini-3.5-flash", "gemini-flash-lite-latest"]
+# All on Google's free tier (December 2026), quickest first
+GEMINI_FALLBACKS = ["gemini-flash-latest", "gemini-3.8-flash", "gemini-helium", "gemini-3.6-flash", "gemini-flash-lite-latest"]
 
 
 class ProviderError(Exception):
