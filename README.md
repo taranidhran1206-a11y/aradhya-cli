@@ -27,6 +27,7 @@ Aradhya as a coding agent in your terminal. You tell her what you want in plain 
 - [Her logo in different terminals](#her-logo-in-different-terminals)
 - [Symbols and text](#symbols-and-text)
 - [Settings](#settings)
+- [Usage stats (telemetry)](#usage-stats-telemetry)
 - [Troubleshooting](#troubleshooting)
 
 ## Install
@@ -81,6 +82,7 @@ ara login            # sign in or add a key: ara login google, ara login openrou
 ara logout           # remove a saved key or sign-in
 ara auth             # what she's connected to
 ara doctor           # check Python, packages, the connection and the terminal, with fixes
+ara telemetry off    # stop sending anonymous usage stats (ara telemetry on / status)
 ```
 
 On a server over SSH (like EC2) there's no browser, so she prints the sign-in address instead. Open it on your phone or computer, sign in, and paste back what you get.
@@ -345,6 +347,37 @@ Setup saves her settings in `~/.aradhya/config.json` (brain, model, your name, h
 | `ARA_ASCII` | `1` for plain symbols (for fonts without ✦ ⎿ ❯), `0` to always use the fancy ones |
 | `ARA_CELL_PX` | Your terminal's character size in pixels, e.g. `10x21`, if the logo picture comes out the wrong size |
 | `ARA_HOME` | Where sessions, settings and history are kept (default `~/.aradhya`) |
+| `DO_NOT_TRACK` | `1` sends no usage stats at all ([more](#usage-stats-telemetry)); `ARA_TELEMETRY=off` does the same |
+
+## Usage stats (telemetry)
+
+Aradhya Code sends a few anonymous usage stats to [PostHog](https://posthog.com), so we can see which commands are used and which ones fail. The first time you run `ara`, she tells you this before anything is sent.
+
+**What is sent**, and nothing else (the code removes every other field before sending):
+
+| Field | Example |
+|---|---|
+| Event | `ara_installed` (once, the first run) or `ara_command` |
+| `command` | `doctor`, `login`, `session`, `print`, `version`: a fixed name, never the words you typed |
+| `version` | `0.5.7` |
+| `os` | `Linux`, `Darwin`, `Windows` |
+| `success` | `true` or `false` |
+| `error_type` | The kind of error, e.g. `ProviderError` or `exit_1`: never the message |
+| ID | A random ID made on your first run, kept in `~/.aradhya/telemetry.json`. It isn't tied to you, your account or your machine |
+
+**Never sent**: your prompts, code, file contents, file paths, folder names, usernames, API keys or sign-ins, and the model's replies. No person profile is made, and PostHog is told not to look up a location from the connection.
+
+**`ara deid` sends nothing at all**, not even that it ran.
+
+**Turning it off**:
+
+```bash
+ara telemetry off      # saved in ~/.aradhya/telemetry.json
+ara telemetry status   # on or off
+export DO_NOT_TRACK=1  # also works, and wins over everything (ARA_TELEMETRY=off does the same)
+```
+
+**It never gets in your way.** Stats are sent by a separate background process after the command finishes, so `ara` never waits for the network. If you're offline or PostHog is down, nothing happens and nothing is retried. The code is in [`ara_code/telemetry.py`](ara_code/telemetry.py). The key in it is PostHog's public `phc_` project key, which can only send events, not read them.
 
 ## Troubleshooting
 

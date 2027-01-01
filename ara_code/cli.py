@@ -10,6 +10,7 @@
   ara logout [engine]      remove a saved key or sign-in
   ara auth                 what she's connected to
   ara doctor               check everything works
+  ara telemetry [on|off]   anonymous usage stats (see README); DO_NOT_TRACK=1 also turns them off
 """
 import argparse
 import json
@@ -19,7 +20,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from . import __version__, engines, skills, soul, termcaps
+from . import __version__, engines, skills, soul, telemetry, termcaps
 from .agent import Agent
 from .providers import ProviderError, make_provider, provider_for, with_backups
 from .tools import ToolBox
@@ -342,13 +343,35 @@ def main(argv=None):
     setup_console()
     load_env()
     argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "telemetry":
+        return telemetry.command(print, argv[1:])
+    try:
+        run = telemetry.Run(argv)
+    except Exception:
+        run = None
+    try:
+        code = _main(argv)
+    except SystemExit as e:   # argparse: --version, --help, bad options
+        if run:
+            run.finish(e.code if isinstance(e.code, int) else (0 if e.code is None else 1))
+        raise
+    except BaseException as e:
+        if run:
+            run.finish(1, e)
+        raise
+    if run:
+        run.finish(code)
+    return code
+
+
+def _main(argv):
     if argv and argv[0] in SUBCOMMANDS and not any(a.startswith("-") and a not in ("--client",) for a in argv[1:2]):
         try:
             return run_subcommand(argv)
         except KeyboardInterrupt:
             return 130
     ap = argparse.ArgumentParser(prog="ara", description="Aradhya Code: Aradhya as a coding agent in your terminal.",
-                                 epilog="More: ara setup · ara model · ara backup · ara login · ara logout · ara auth · ara doctor")
+                                 epilog="More: ara setup · ara model · ara backup · ara login · ara logout · ara auth · ara doctor · ara telemetry")
     ap.add_argument("prompt", nargs="*", help="what you want done")
     ap.add_argument("-p", "--print", action="store_true", help="answer once, print, exit")
     ap.add_argument("-c", "--continue", dest="cont", action="store_true", help="continue the last session here")
